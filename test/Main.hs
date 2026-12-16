@@ -6,12 +6,16 @@ import qualified IdentifiersSpec
 import qualified LayerSpec
 import qualified LineSpec
 import qualified MoneySpec
+import qualified PermissionsSpec
 import qualified PlacementGoldenSpec
 import qualified PricingSpec
+import qualified SanctionsSpec
 import qualified SigningSpec
 import qualified Sov.ImportSpec
 import qualified Sov.TivSpec
 import Test.Hspec (hspec)
+import qualified GatesSpec
+import qualified ValidationSpec
 
 main :: IO ()
 main = do
@@ -26,3 +30,7 @@ main = do
     SigningSpec.spec
     PricingSpec.spec
     PlacementGoldenSpec.spec
+    PermissionsSpec.spec
+    SanctionsSpec.spec
+    GatesSpec.spec
+    ValidationSpec.spec

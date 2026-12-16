@@ -8,6 +8,10 @@ module Workbench
   , module Workbench.Layer
   , module Workbench.Line
   , module Workbench.Pricing
+  , module Workbench.Permissions
+  , module Workbench.Sanctions
+  , module Workbench.Gates
+  , module Workbench.Validation
   , module Workbench.Signing
   , module Workbench.Sov.Fields
   , module Workbench.Sov.Types
@@ -24,5 +28,9 @@ import Workbench.Sov.Fields
 import Workbench.Sov.Import
 import Workbench.Sov.Tiv
 import Workbench.Pricing
+import Workbench.Permissions
+import Workbench.Sanctions
+import Workbench.Gates
+import Workbench.Validation
 import Workbench.Signing
 import Workbench.Sov.Types

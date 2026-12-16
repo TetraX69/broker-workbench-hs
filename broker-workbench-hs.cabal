@@ -64,6 +64,10 @@ library
         Workbench.Line
         Workbench.Signing
         Workbench.Pricing
+        Workbench.Permissions
+        Workbench.Sanctions
+        Workbench.Gates
+        Workbench.Validation
         Workbench.Sov.Fields
         Workbench.Sov.Types
         Workbench.Sov.Tiv
@@ -131,6 +135,10 @@ test-suite broker-workbench-hs-test
         SigningSpec
         PricingSpec
         PlacementGoldenSpec
+        PermissionsSpec
+        SanctionsSpec
+        GatesSpec
+        ValidationSpec
         CurrencySpec
         IdentifiersSpec
         Sov.TivSpec

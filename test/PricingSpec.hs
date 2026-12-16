@@ -56,8 +56,8 @@ spec = do
       -- 95,000 on Final, and then took each line's share of that: the 50%
       -- line came out at 47,500 instead of 50,000.
       let result = placeMrc (terms 100000 17.5) [signedLine "A" 50, signedLine "B" 45]
-      lineSharePremium (head (mrcPlacementLines result)) `shouldBe` Money 50000
-      lineSharePremium (head (mrcPlacementLines result)) `shouldNotBe` Money 47500
+      map lineSharePremium (take 1 (mrcPlacementLines result)) `shouldBe` [Money 50000]
+      map lineSharePremium (take 1 (mrcPlacementLines result)) `shouldNotBe` [Money 47500]
 
     it "leaves the MRC premium untouched, and gives the same answer however often it is run" $ do
       let mrcTerms = terms 100000 17.5

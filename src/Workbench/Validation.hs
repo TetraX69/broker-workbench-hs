@@ -1,0 +1,247 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | One error type for the whole engine, with plain-English explanations.
+--
+-- Insurance view: whichever rule says no, the broker reads the same kind
+-- of message: what is wrong, on which MRC or layer, and what to do about
+-- it. Some findings stop the work (a refusal); others are amber notes that
+-- stop nothing, such as an Excess of Loss layer attaching at nil or a
+-- section division that does not add up to the MRC premium.
+--
+-- Haskell view: each module keeps its own small error type, so it stays
+-- self-contained and easy to test. 'ValidationError' wraps all of them in
+-- one sum type, so a screen or an API has a single thing to show. The
+-- severity scale is the one the SOV importer already uses
+-- ('Severity' in "Workbench.Sov.Types"): 'SeverityWarning' is amber and
+-- 'SeverityError' is a refusal.
+module Workbench.Validation
+  ( ValidationError (..)
+  , Severity (..)
+  , severityOf
+  , isBlocking
+  , explain
+    -- * Combining results
+  , liftError
+  , blockingOnly
+  , hasBlocking
+  , divisionFinding
+  ) where
+
+import Data.Text (Text)
+import qualified Data.Text as T
+import Workbench.Gates
+import Workbench.Identifiers
+import Workbench.Layer
+import Workbench.Line
+import Workbench.Money
+import Workbench.Permissions
+import Workbench.Pricing
+import Workbench.Sanctions
+import Workbench.Signing
+import Workbench.Sov.Import (ImportError (..))
+import Workbench.Sov.Types (Severity (..), SovWarning (..))
+
+-- | Everything that can go wrong, or deserve a note, anywhere in the engine.
+data ValidationError
+  = MoneyProblem MoneyError
+  | LayerProblem LayerError
+  | LayerNote LayerWarning
+  | LineProblem LineError
+  | SigningProblem SigningError
+  | PricingProblem PricingError
+  | DivisionNote Money
+  -- ^ Sections do not add up to the MRC premium (amber, never a refusal).
+  | IdentifierProblem IdentifierError
+  | ImportProblem ImportError
+  | SovNote SovWarning
+  | PermissionProblem PermissionError
+  | ScreeningGapProblem ScreeningGap
+  | SanctionsProblem SanctionsError
+  | GateProblem GateBlock
+  deriving (Eq, Show)
+
+-- | How serious a finding is. Notes are amber ('SeverityWarning');
+-- everything else is a refusal ('SeverityError').
+severityOf :: ValidationError -> Severity
+severityOf problem =
+  case problem of
+    LayerNote _ -> SeverityWarning
+    DivisionNote _ -> SeverityWarning
+    SovNote warning -> sovWarningSeverity warning
+    _ -> SeverityError
+
+-- | Does this finding stop the work? Only 'SeverityError' does.
+isBlocking :: ValidationError -> Bool
+isBlocking problem = severityOf problem >= SeverityError
+
+-- | Turn the error of one module into the engine-wide error, so results
+-- from different modules can be combined in one @do@ block:
+--
+-- > liftError LayerProblem (mkLayer ExcessOfLoss limit attachment)
+liftError :: (problem -> ValidationError) -> Either problem value -> Either ValidationError value
+liftError wrap result =
+  case result of
+    Left problem -> Left (wrap problem)
+    Right value -> Right value
+
+-- | Keep only the findings that stop the work.
+blockingOnly :: [ValidationError] -> [ValidationError]
+blockingOnly = filter isBlocking
+
+-- | Is any finding a refusal?
+hasBlocking :: [ValidationError] -> Bool
+hasBlocking = any isBlocking
+
+-- | The amber note for a section division that does not agree.
+divisionFinding :: DivisionCheck -> Maybe ValidationError
+divisionFinding check =
+  case check of
+    DivisionDifference difference -> Just (DivisionNote difference)
+    _ -> Nothing
+
+-- | The sentence the broker reads.
+explain :: ValidationError -> Text
+explain problem =
+  case problem of
+    MoneyProblem err -> explainMoney err
+    LayerProblem err -> explainLayer err
+    LayerNote ExcessOfLossAttachesAtZero ->
+      "An Excess of Loss layer normally attaches above nil. Check the layer type or the attachment point. Nothing is blocked."
+    LineProblem err -> explainLine err
+    SigningProblem err -> explainSigning err
+    PricingProblem err -> explainPricing err
+    DivisionNote difference ->
+      "The sections add up to "
+        <> renderMoney difference
+        <> " less than the MRC premium. The MRC premium is the figure of record, so nothing is blocked."
+    IdentifierProblem err -> T.pack (show err)
+    ImportProblem err -> explainImport err
+    SovNote warning -> sovWarningMessage warning
+    PermissionProblem err -> explainPermission err
+    ScreeningGapProblem gap -> explainGap gap
+    SanctionsProblem err -> explainSanctions err
+    GateProblem block -> explainGate block
+
+explainMoney :: MoneyError -> Text
+explainMoney err =
+  case err of
+    NotANumber text -> "\"" <> text <> "\" is not a number."
+    PercentOutOfRange points -> "A percentage must be between 0 and 100, but this one is " <> T.pack (show points) <> "."
+
+explainLayer :: LayerError -> Text
+explainLayer err =
+  case err of
+    LimitMustBePositive limit -> "A layer limit must be more than nil, but this one is " <> renderMoney limit <> "."
+    AttachmentCannotBeNegative attachment -> "An attachment point cannot be below nil, but this one is " <> renderMoney attachment <> "."
+    MustAttachAtZero kind attachment ->
+      layerTypeLabel kind <> " attaches at nil, but this layer attaches at " <> renderMoney attachment <> "."
+
+explainLine :: LineError -> Text
+explainLine err =
+  case err of
+    MarketNameMissing -> "A line needs a market name."
+    WrittenMustBeMoreThanZero written -> "A written line must be more than nil, but this one is " <> renderPercent written <> "."
+    SignedAboveWritten signed written ->
+      "A signed share of " <> renderPercent signed <> " is more than the written share of " <> renderPercent written <> ". A carrier cannot sign more than it wrote."
+    WrittenBelowSigned written signed ->
+      "The written share of " <> renderPercent written <> " would be below the signed share of " <> renderPercent signed <> ". Decrease the signed share first."
+    CannotSign IsIndication -> "An indication cannot be signed. Have the market confirm it firm first."
+    CannotSign (ValidityLapsed _) -> "This quote is past its valid-until date, so it cannot be signed."
+    LineIsNotActive _ -> "This line is not active (not taken up, declined or replaced), so it cannot be changed this way."
+    IndicationCannotBeSigned -> "An indication cannot be signed."
+    ShareOutOfRange inner -> explainMoney inner
+
+explainSigning :: SigningError -> Text
+explainSigning err =
+  case err of
+    OrderOutOfRange points -> "An order must be more than 0% and at most 100%, but this one is " <> T.pack (show points) <> "%."
+    LineRefused inner -> explainLine inner
+
+explainPricing :: PricingError -> Text
+explainPricing err =
+  case err of
+    PremiumCannotBeNegative premium -> "A premium cannot be negative, but this one is " <> renderMoney premium <> "."
+    BrokerageOutOfRange inner -> "Brokerage is a percentage of premium. " <> explainMoney inner
+    AmountCannotBeNegative amount -> "A cap or fee cannot be negative, but this one is " <> renderMoney amount <> "."
+
+explainImport :: ImportError -> Text
+explainImport err =
+  case err of
+    FileTooLarge -> "The file is too large."
+    UnsupportedFileType -> "Only .xls, .xlsx and .csv schedules can be imported."
+    ExcelNotYetSupported -> "Excel files are not read yet. Save the schedule as CSV and import that."
+    FileUnreadable reason -> "The file could not be read: " <> reason
+    EmptyFile -> "The file is empty."
+    TooManyRows -> "The file has too many rows."
+    TooManyColumns -> "The file has too many columns."
+    NoHeaderRow -> "No heading row was found."
+    NoDataRows -> "The schedule has headings but no locations."
+
+explainPermission :: PermissionError -> Text
+explainPermission err =
+  case err of
+    OnlyAnAdminMayChange -> "Only an active Admin can change this."
+    CellIsLocked role action ->
+      "The cell for " <> roleLabel role <> " and \"" <> actionLabel action <> "\" is fixed, and an Admin cannot change it."
+    UserNotFound _ -> "That user does not exist."
+    CannotDeactivateYourself -> "You cannot deactivate your own account."
+    LastActiveAdmin -> "This is the last active Admin. Make another user an Admin before deactivating this one."
+    UnknownTaskType name -> "\"" <> name <> "\" is not a task type."
+    CannotHoldTask kind role ->
+      roleLabel role <> " cannot be given \"" <> taskKindLabel kind <> "\" tasks."
+
+explainGap :: ScreeningGap -> Text
+explainGap gap =
+  case gap of
+    BrokerNameMissing -> "Sanctions screening needs the producing broker's name."
+    BrokerCountryMissing -> "Sanctions screening needs the producing broker's country."
+    InsuredNameMissing -> "Sanctions screening needs the original insured's name."
+    InsuredStreetMissing -> "Sanctions screening needs the original insured's street."
+    InsuredCountryMissing -> "Sanctions screening needs the original insured's country."
+
+explainSanctions :: SanctionsError -> Text
+explainSanctions err =
+  case err of
+    NotAllowedToDecide -> "Your role cannot decide a sanctions match."
+    ReasonRequired -> "A reason is required to clear or confirm a sanctions match."
+    NoOpenMatch -> "There is no open sanctions match to decide."
+
+explainGate :: GateBlock -> Text
+explainGate block =
+  case block of
+    NotPermitted action role ->
+      "Your role (" <> roleLabel role <> ") cannot do this: " <> T.toLower (actionLabel action) <> "."
+    UserNotActive -> "This user is not active."
+    ScreeningNotDone -> "Capture both parties on Client and insureds first: sanctions screening then runs by itself."
+    NoLayerYet -> "Add at least one layer on the Placement structure tab first."
+    NoWrittenLineYet -> "Record at least one written line first."
+    StageHasNoButton stage ->
+      stageLabel stage <> " has no Advance button. The placement moves to Bound when every MRC has a Bound confirmation."
+    AlreadyAtFirstStage -> "The placement is at the first stage."
+    BoundConfirmationStands -> "A Bound confirmation stands on this placement. Withdraw it first."
+    GridIsFinal -> "The grid of record is marked Final. Reopen it first."
+    GridNotFinal -> "The grid of record is not marked Final."
+    OrderAboveCapacityOn mrc order capacity indications ->
+      "The order of " <> renderPercent order <> " on " <> mrcText mrc
+        <> " is above the capacity secured of " <> renderPercent capacity
+        <> (if indications > Percent 0 then " (" <> renderPercent indications <> " more is indication only and does not count)" else "")
+        <> ". Lower the order to the capacity secured, or have the indication confirmed firm."
+    NotSignedToOrderOn mrc order signed ->
+      mrcText mrc <> " is not signed to its order: ordered " <> renderPercent order <> ", signed " <> renderPercent signed <> "."
+    GroupOrdersAbove100 _ total ->
+      "Orders in one layer group total " <> renderPercent total <> ", which is more than 100%."
+    SanctionsMatchOpen ->
+      "A potential sanctions match is open on this placement. It must be cleared before the grid is marked Final or an MRC is confirmed bound."
+    SanctionsMatchConfirmed ->
+      "A sanctions match is confirmed on this placement. It cannot be marked Final or bound."
+    NothingSigned -> "No signed lines yet, so there is nothing to mark Final."
+    PeerReviewAlreadyGiven -> "The peer review has already been given on this placement."
+    ReviewerSentMrcs mrcs ->
+      "You sent " <> T.intercalate ", " (map mrcText mrcs) <> " for creation, so the peer review must come from another user who may give it."
+    MrcSenderIsTheReviewer ->
+      "You gave the peer review on this placement, so you cannot send one of its MRCs for creation."
+    PeerReviewMissing -> "The placement needs its peer review before an MRC can be confirmed bound."
+    NothingSignedOn mrc -> mrcText mrc <> " has nothing signed (an indication, perhaps), so it cannot be bound."
+
+mrcText :: MrcId -> Text
+mrcText = mrcIdText

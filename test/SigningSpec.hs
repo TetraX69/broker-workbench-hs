@@ -104,7 +104,7 @@ spec = do
           signed = unwrap (signProRata today (order 100) (lead : others))
       signedOf signed
         `shouldBe` [Percent 30, Percent 19.0909, Percent 19.0909, Percent 16.9697, Percent 14.8485]
-      lineSignedByHand (head signed) `shouldBe` True
+      map lineSignedByHand signed `shouldBe` [True, False, False, False, False]
       signedTotal signed `shouldBe` Percent 100
 
     it "leaves the others at zero when the hand-typed share already fills the order" $ do
@@ -121,7 +121,7 @@ spec = do
     it "clears an earlier signed share on a line that can no longer be signed" $ do
       let first = unwrap (signProRata today (order 100) [written "A" 50, written "B" 50])
           later = setValidUntil (Just (fromGregorian 2026 12 1)) (first !! 1)
-          again = unwrap (signProRata today (order 100) [head first, later])
+          again = unwrap (signProRata today (order 100) (take 1 first ++ [later]))
       signedOf again `shouldBe` [Percent 50, Percent 0]
       lineStatus (again !! 1) `shouldBe` StatusWritten
 
