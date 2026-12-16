@@ -21,13 +21,17 @@
 --    between layers) is the __uninsured excess__ and stays with the insured.
 -- 5. __Markets__: each layer's recovery is shared between the carriers on it,
 --    pro rata to their signed share, to the cent. Any odd cent goes to the
---    largest signed line (the earliest on a tie).
+--    largest signed line (the earliest on a tie). Liability is several: each
+--    carrier pays its signed share of the layer loss, so a layer signed to
+--    60% leaves 40% of the layer loss unplaced, and that stays with the
+--    insured as the __unplaced layer retention__.
 --
 -- Every dollar of the gross loss is accounted for:
 --
 -- > gross loss = deductible borne by the insured
 -- >            + sublimit capped reduction
 -- >            + uninsured excess
+-- >            + unplaced layer retention
 -- >            + total market recoveries
 --
 -- 'claimReconciles' checks that, and that each layer's market recoveries add
@@ -39,9 +43,9 @@
 --   example a Primary and a Quota Share both attaching at zero) are refused,
 --   because the loss would be paid twice. Gaps are allowed; the loss in a gap
 --   is uninsured.
--- * Markets share a layer pro rata to what they signed, so their recoveries
---   always add up to the layer's recovery. If the layer is signed to less
---   than 100% the claim still pays in full from the markets on it, and
+-- * Liability is several. Each market pays its signed share of the layer
+--   loss. If a layer is signed to less than 100%, the unsigned part of the
+--   layer loss is not paid by anyone: it is the unplaced layer retention, and
 --   'LayerNotFullySigned' warns the broker.
 -- * All layers must be in the account currency. Nothing is converted.
 --
@@ -144,15 +148,19 @@ data MarketRecovery = MarketRecovery
 data LayerRecovery = LayerRecovery
   { layerRecoveryLayer :: Layer
   , layerRecoveryAmount :: Money
+  -- ^ The loss falling in the layer, at 100% of the layer.
   , layerRecoveryMarkets :: [MarketRecovery]
+  , layerRecoveryUnplaced :: Money
+  -- ^ The part of the layer loss nobody is signed for (nil when the layer is
+  -- signed to 100%). The markets' amounts plus this equal 'layerRecoveryAmount'.
   }
   deriving (Eq, Show)
 
 -- | Amber notes on a claim. They do not stop the calculation.
 data ClaimWarning
   = LayerNotFullySigned Money Money Percent
-  -- ^ Attachment, limit, and the total signed (under 100%). The markets on
-  -- the layer still share its recovery pro rata.
+  -- ^ Attachment, limit, and the total signed (under 100%). The unsigned
+  -- part of any loss in the layer is unplaced retention.
   deriving (Eq, Show)
 
 -- | The whole waterfall.
@@ -169,6 +177,8 @@ data ClaimResult = ClaimResult
   -- ^ Lowest attachment first.
   , claimResultUninsuredExcess :: Money
   -- ^ Recovery the layers did not pay: above the tower, or in a gap.
+  , claimResultUnplacedRetention :: Money
+  -- ^ Layer loss that nobody is signed for, across all layers.
   , claimResultTotalMarketRecovery :: Money
   , claimResultMarketTotals :: [(Text, Money)]
   -- ^ Each carrier's recovery across all layers, in order of first appearance.
@@ -217,7 +227,9 @@ recoverClaim input = do
   let insuredRecovery = recoveryAmount recovery
   let sortedTower = sortOn (layerAttachment . towerLayerLayer) (claimInputTower input)
   let layerResults = map (recoverLayer insuredRecovery) sortedTower
-  let marketTotal = sumMoney (map layerRecoveryAmount layerResults)
+  let layerLossTotal = sumMoney (map layerRecoveryAmount layerResults)
+  let unplacedTotal = sumMoney (map layerRecoveryUnplaced layerResults)
+  let marketTotal = subtractMoney layerLossTotal unplacedTotal
   pure
     ClaimResult
       { claimResultGrossLoss = outcomeTotalLoss outcome
@@ -227,7 +239,8 @@ recoverClaim input = do
       , claimResultLimitedBy = recoveryLimitedBy recovery
       , claimResultTotalInsuredRecovery = insuredRecovery
       , claimResultLayers = layerResults
-      , claimResultUninsuredExcess = subtractMoney insuredRecovery marketTotal
+      , claimResultUninsuredExcess = subtractMoney insuredRecovery layerLossTotal
+      , claimResultUnplacedRetention = unplacedTotal
       , claimResultTotalMarketRecovery = marketTotal
       , claimResultMarketTotals = marketTotals layerResults
       , claimResultPeriodUse = recoveryPeriodUse recovery
@@ -313,8 +326,9 @@ recoverLayer recovered tower =
             , marketRecoverySigned = lineSigned line
             , marketRecoveryAmount = share
             }
-        | (line, share) <- splitMoney amount [(l, lineSigned l) | l <- towerLayerLines tower]
+        | (line, share) <- splitMoney placedAmount [(l, lineSigned l) | l <- towerLayerLines tower]
         ]
+    , layerRecoveryUnplaced = subtractMoney amount placedAmount
     }
   where
     layer :: Layer
@@ -322,6 +336,14 @@ recoverLayer recovered tower =
 
     amount :: Money
     amount = layerPays recovered layer
+
+    signedTotal :: Percent
+    signedTotal = sumPercent (map lineSigned (towerLayerLines tower))
+
+    -- The signed share of the layer loss, to the cent. Exactly the amount
+    -- when the layer is signed to 100%.
+    placedAmount :: Money
+    placedAmount = roundToCents (moneyTimesPercent amount signedTotal)
 
 -- | A layer signed below 100% gets an amber note.
 layerWarning :: TowerLayer -> [ClaimWarning]
@@ -357,8 +379,8 @@ marketTotals layerResults = foldl addMarket [] allMarkets
 
 -- | The claim accounting invariant: every dollar of the gross loss is the
 -- insured's deductible, a sublimit cut, uninsured excess or a market
--- recovery, and each layer's market recoveries add up to the layer's
--- recovery.
+-- recovery, unplaced retention or market recovery, and each layer's market
+-- recoveries plus its unplaced part add up to the layer's loss.
 claimReconciles :: ClaimResult -> Bool
 claimReconciles result = wholeLossAccountedFor && everyLayerSplitsExactly
   where
@@ -368,6 +390,7 @@ claimReconciles result = wholeLossAccountedFor && everyLayerSplitsExactly
         [ claimResultDeductibleBorne result
         , claimResultSublimitCappedReduction result
         , claimResultUninsuredExcess result
+        , claimResultUnplacedRetention result
         , claimResultTotalMarketRecovery result
         ]
         == claimResultGrossLoss result
@@ -375,6 +398,7 @@ claimReconciles result = wholeLossAccountedFor && everyLayerSplitsExactly
     everyLayerSplitsExactly :: Bool
     everyLayerSplitsExactly =
       and
-        [ sumMoney (map marketRecoveryAmount (layerRecoveryMarkets layerResult)) == layerRecoveryAmount layerResult
+        [ addMoney (sumMoney (map marketRecoveryAmount (layerRecoveryMarkets layerResult))) (layerRecoveryUnplaced layerResult)
+            == layerRecoveryAmount layerResult
         | layerResult <- claimResultLayers result
         ]

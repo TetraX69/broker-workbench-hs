@@ -279,13 +279,50 @@ spec = do
       claimResultTotalMarketRecovery result `shouldBe` Money 0.05
       claimReconciles result `shouldBe` True
 
-  describe "a layer that is signed below 100%" $ do
+  describe "a layer that is signed below 100% (several liability)" $ do
+    -- Layer 25,000,000 xs 0 signed Alpha 60% only. Loss 10,000,000, no deductible.
+    -- Alpha pays 60% of 10,000,000 = 6,000,000; the other 4,000,000 is unplaced.
     let underSigned = towerLayerOf Primary 25000000 0 [signedLine "Alpha" 60]
         result = worked (claimWith PerilAllOtherPerils (flatRule PerilAllOtherPerils 0) [lossAt "Location 1" 10000000 0 0] openCover startPolicyPeriod [underSigned])
 
-    it "warns, and the signed carriers still share the whole recovery" $ do
+    it "warns" $ do
       claimResultWarnings result `shouldBe` [LayerNotFullySigned (usd 0) (usd 25000000) (Percent 60)]
-      marketTotal "Alpha" result `shouldBe` Just (usd 10000000)
+
+    it "makes each market pay only its signed share of the layer loss" $ do
+      marketTotal "Alpha" result `shouldBe` Just (usd 6000000)
+      claimResultTotalMarketRecovery result `shouldBe` usd 6000000
+
+    it "keeps the unsigned 40% with the insured as unplaced retention" $ do
+      claimResultUnplacedRetention result `shouldBe` usd 4000000
+      claimResultUninsuredExcess result `shouldBe` usd 0
+      map layerRecoveryUnplaced (claimResultLayers result) `shouldBe` [usd 4000000]
+
+    it "reconciles: 0 + 0 + 0 + 4,000,000 + 6,000,000 = 10,000,000" $ do
+      claimReconciles result `shouldBe` True
+
+  describe "two carriers on an under-signed layer" $ do
+    -- Alpha 45% and Beta 30% (75% signed) on a loss of 10,000,001.
+    -- Placed = 75% of 10,000,001 = 7,500,000.75; Alpha 4,500,000.45, Beta 3,000,000.30.
+    let partly = towerLayerOf Primary 25000000 0 [signedLine "Alpha" 45, signedLine "Beta" 30]
+        result = worked (claimWith PerilAllOtherPerils (flatRule PerilAllOtherPerils 0) [lossAt "Location 1" 10000001 0 0] openCover startPolicyPeriod [partly])
+
+    it "splits the placed part by signed share, to the cent" $ do
+      marketTotal "Alpha" result `shouldBe` Just (Money 4500000.45)
+      marketTotal "Beta" result `shouldBe` Just (Money 3000000.30)
+      claimResultUnplacedRetention result `shouldBe` Money 2500000.25
+      claimReconciles result `shouldBe` True
+
+  describe "a loss above the tower with an under-signed layer" $ do
+    -- Layers 1 and 2 are fully signed, layer 3 is signed 70% (Epsilon only).
+    -- Loss 120,000,000, no deductible: layer 3 loss 50,000,000, Epsilon pays 35,000,000,
+    -- unplaced 15,000,000, uninsured above the tower 20,000,000.
+    let partlyTop = towerLayerOf ExcessOfLoss 50000000 50000000 [signedLine "Epsilon" 70]
+        result = worked (claimWith PerilAllOtherPerils (flatRule PerilAllOtherPerils 0) [lossAt "Location 1" 120000000 0 0] openCover startPolicyPeriod [layer1, layer2, partlyTop])
+
+    it "keeps the two kinds of retention apart and reconciles" $ do
+      claimResultUnplacedRetention result `shouldBe` usd 15000000
+      claimResultUninsuredExcess result `shouldBe` usd 20000000
+      claimResultTotalMarketRecovery result `shouldBe` usd 85000000
       claimReconciles result `shouldBe` True
 
   describe "the order of the tower" $ do
