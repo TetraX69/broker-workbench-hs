@@ -1,0 +1,9 @@
+dist-newstyle/
+.ghc.environment.*
+cabal.project.local
+cabal.project.local~
+*.hi
+*.o
+*.dyn_hi
+*.dyn_o
+.stack-work/
