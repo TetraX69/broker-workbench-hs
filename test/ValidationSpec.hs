@@ -6,6 +6,7 @@ module ValidationSpec (spec) where
 import qualified Data.Text as T
 import Test.Hspec
 import Workbench.Deductible
+import Workbench.Currency (Currency (..))
 import Workbench.Gates
 import Workbench.Identifiers (EndorsementId (..), MrcId (..))
 import Workbench.Layer
@@ -15,6 +16,7 @@ import Workbench.Peril
 import Workbench.Permissions
 import Workbench.PostBind
 import Workbench.Pricing
+import Workbench.QuoteTotal
 import Workbench.Signing
 import Workbench.Tax
 import Workbench.Sov.Import (ImportError (..))
@@ -169,3 +171,25 @@ spec = do
       isBlocking (PerilProblem (LossCannotBeNegative (Money (-1)))) `shouldBe` True
       isBlocking (DeductibleProblem LocationNameMissing) `shouldBe` True
       isBlocking (TaxProblem TaxComponentNameMissing) `shouldBe` True
+
+  describe "quote refusals" $ do
+    it "explains every kind of quote refusal in plain words" $ do
+      let texts =
+            map
+              explain
+              [ QuoteProblem QuoteHasNoMrcs
+              , QuoteProblem (QuoteMixedCurrencies [USD, CAD])
+              , QuoteProblem QuoteFeeNameMissing
+              , QuoteProblem (QuoteFeeCannotBeNegative "Policy fee" (Money (-1)))
+              , QuoteProblem (QuoteTaxProblem (TaxableFeesCannotBeNegative (Money (-1))))
+              ]
+      all (not . T.null) texts `shouldBe` True
+
+    it "names the currencies and says nothing is converted" $ do
+      let text = explain (QuoteProblem (QuoteMixedCurrencies [USD, CAD]))
+      text `shouldSatisfy` T.isInfixOf "USD"
+      text `shouldSatisfy` T.isInfixOf "CAD"
+      text `shouldSatisfy` T.isInfixOf "nothing is converted"
+
+    it "treats a quote refusal as blocking" $ do
+      isBlocking (QuoteProblem QuoteHasNoMrcs) `shouldBe` True

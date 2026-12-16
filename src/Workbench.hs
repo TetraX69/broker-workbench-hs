@@ -17,6 +17,7 @@ module Workbench
   , module Workbench.Peril
   , module Workbench.Deductible
   , module Workbench.Tax
+  , module Workbench.QuoteTotal
   , module Workbench.Signing
   , module Workbench.Sov.Fields
   , module Workbench.Sov.Types
@@ -42,5 +43,6 @@ import Workbench.PostBind.InForce
 import Workbench.Peril
 import Workbench.Deductible
 import Workbench.Tax
+import Workbench.QuoteTotal
 import Workbench.Signing
 import Workbench.Sov.Types

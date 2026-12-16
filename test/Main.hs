@@ -19,6 +19,7 @@ import qualified InForceSpec
 import qualified DeductibleSpec
 import qualified PerilSpec
 import qualified PostBindSpec
+import qualified QuoteTotalSpec
 import qualified TaxSpec
 import qualified ValidationSpec
 
@@ -44,3 +45,4 @@ main = do
     PerilSpec.spec
     DeductibleSpec.spec
     TaxSpec.spec
+    QuoteTotalSpec.spec

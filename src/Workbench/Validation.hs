@@ -29,6 +29,7 @@ module Workbench.Validation
 
 import Data.Text (Text)
 import qualified Data.Text as T
+import Workbench.Currency (currencyCode)
 import Workbench.Deductible
 import Workbench.Gates
 import Workbench.Identifiers
@@ -38,6 +39,7 @@ import Workbench.Money
 import Workbench.Peril
 import Workbench.Permissions
 import Workbench.PostBind
+import Workbench.QuoteTotal
 import Workbench.Pricing
 import Workbench.Sanctions
 import Workbench.Signing
@@ -66,6 +68,7 @@ data ValidationError
   | PerilProblem PerilError
   | DeductibleProblem DeductibleError
   | TaxProblem TaxError
+  | QuoteProblem QuoteError
   deriving (Eq, Show)
 
 -- | How serious a finding is. Notes are amber ('SeverityWarning');
@@ -133,6 +136,7 @@ explain problem =
     PerilProblem err -> explainPeril err
     DeductibleProblem err -> explainDeductible err
     TaxProblem err -> explainTax err
+    QuoteProblem err -> explainQuote err
 
 explainMoney :: MoneyError -> Text
 explainMoney err =
@@ -357,3 +361,15 @@ explainTax err =
     DuplicateStateRule state -> "The tax table has two schedules for " <> stateCodeText state <> "."
     TaxableFeesCannotBeNegative amount ->
       "Taxable fees cannot be negative, but they are " <> renderMoney amount <> "."
+
+explainQuote :: QuoteError -> Text
+explainQuote err =
+  case err of
+    QuoteHasNoMrcs -> "There is nothing placed to quote. Add at least one MRC with signed lines."
+    QuoteMixedCurrencies currencies ->
+      "The MRCs are in different currencies (" <> T.intercalate ", " (map currencyCode currencies)
+        <> "). A quote total is shown in one currency, and nothing is converted."
+    QuoteFeeNameMissing -> "Each fee needs a name."
+    QuoteFeeCannotBeNegative name amount ->
+      "The fee " <> name <> " cannot be negative, but it is " <> renderMoney amount <> "."
+    QuoteTaxProblem inner -> explainTax inner
