@@ -151,7 +151,7 @@ fieldDefinition field =
         ["Property ID", "Location ID", "Building ID", "SOV Number"]
     FieldPropertyName ->
       define "property_name" "Property name" TextKind
-        ["Location Name", "Location", "Building Name", "Insured Location"]
+        ["Location Name", "Location", "Building Name", "Insured Location", "Site Name"]
     FieldOwnershipEntity ->
       define "ownership_entity" "Ownership entity" TextKind
         [ "Named Insured / Ownership Entity"
@@ -172,7 +172,7 @@ fieldDefinition field =
         ["Location ZIP", "ZIP", "Zip Code", "Postal Code", "ZIP Code"]
     FieldCountry -> define "country" "Country" TextKind ["Country Code"]
     FieldLatitude -> define "latitude" "Latitude" NumberKind ["Lat"]
-    FieldLongitude -> define "longitude" "Longitude" NumberKind ["Lon", "Lng"]
+    FieldLongitude -> define "longitude" "Longitude" NumberKind ["Lon", "Lng", "Long"]
     FieldCurrency -> define "currency" "Currency" TextKind ["Currency Code"]
     FieldOccupancy ->
       define "occupancy" "Occupancy" TextKind
@@ -187,7 +187,7 @@ fieldDefinition field =
     FieldConstructionType ->
       define "construction_type" "Construction type" TextKind
         ["Construction Type (Normalized)", "Normalized Construction Type"]
-    FieldYearBuilt -> define "year_built" "Year built" NumberKind ["Year of Construction"]
+    FieldYearBuilt -> define "year_built" "Year built" NumberKind ["Year of Construction", "Yr Built"]
     FieldYearUpgrade ->
       define "year_upgrade" "Year of last major upgrade" NumberKind
         ["Year Updated", "Year Renovated", "Year of Renovation"]
@@ -218,13 +218,13 @@ fieldDefinition field =
       define "ppc" "Public protection class (PPC)" TextKind ["PPC", "Public Protection Class"]
     FieldBuildingValue ->
       define "building_value" "Building value" MoneyKind
-        ["Building Value", "Building Limit", "Building Replacement Cost"]
+        ["Building Value", "Building Limit", "Building Replacement Cost", "Buildings"]
     FieldImprovementsBetterments ->
       define "improvements_betterments" "Improvements & betterments" MoneyKind
         ["Improvements and Betterments", "Improvements & Betterments", "Tenant Improvements"]
     FieldMachineryEquipment ->
       define "machinery_equipment" "Machinery & equipment" MoneyKind
-        ["Machinery and Equipment", "Machinery & Equipment", "Equipment Value"]
+        ["Machinery and Equipment", "Machinery & Equipment", "Equipment Value", "M&E"]
     FieldContents ->
       define "contents" "Furniture, fixtures & other contents" MoneyKind
         ["Contents", "Furniture Fixtures and Equipment", "FF&E", "Contents Value"]

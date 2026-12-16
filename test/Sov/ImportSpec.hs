@@ -450,38 +450,41 @@ goldenSpec = do
         Left problem -> expectationFailure (T.unpack (describeImportError problem))
         Right imported -> sovImportExcludedRows imported `shouldBe` [8]
 
-    it "does not recognise Site Name, Buildings or M&E on its own, and says so" $ do
+    it "recognises Site Name, Buildings, M&E, Yr Built and Long without help" $ do
       result <- importSovFile (fixtureFolder </> awkwardOne)
       case result of
         Left problem -> expectationFailure (T.unpack (describeImportError problem))
         Right imported -> do
-          ["Site Name", "Buildings", "M&E"] `shouldSatisfy` all (`elem` sovImportIgnoredColumns imported)
-          -- The client's own TIV column still gives the right total ...
-          valueSummaryTiv (sovImportSummary imported) `shouldBe` Money 67341000
-          -- ... and the gap against the parts is visible, not hidden.
-          valueSummaryReconciliation (sovImportSummary imported) `shouldBe` ReconciliationDiffers (Money 47052000)
-          FieldBuildingValue `elem` valueSummaryUnmappedComponents (sovImportSummary imported) `shouldBe` True
+          let mapping = sovImportMapping imported
+          Map.lookup FieldPropertyName mapping `shouldBe` Just "Site Name"
+          Map.lookup FieldBuildingValue mapping `shouldBe` Just "Buildings"
+          Map.lookup FieldMachineryEquipment mapping `shouldBe` Just "M&E"
+          Map.lookup FieldYearBuilt mapping `shouldBe` Just "Yr Built"
+          Map.lookup FieldLongitude mapping `shouldBe` Just "Long"
 
-    it "reconciles exactly once the broker corrects the three headings" $ do
+    it "imports with zero warnings, and the parts add up to the client's TIV" $ do
+      result <- importSovFile (fixtureFolder </> awkwardOne)
+      case result of
+        Left problem -> expectationFailure (T.unpack (describeImportError problem))
+        Right imported -> do
+          let summary = sovImportSummary imported
+          valueSummaryLocationCount summary `shouldBe` 6
+          valueSummaryTiv summary `shouldBe` Money 67341000
+          valueSummaryReconciliation summary `shouldBe` ReconciliationAgrees
+          concatMap sovRowWarnings (sovImportRows imported) `shouldBe` []
+
+    it "still lets the broker override the mapping, and warns about what is then missing" $ do
       contents <- TIO.readFile (fixtureFolder </> awkwardOne)
       case buildRawTable (parseCsv ',' contents) of
         Left problem -> expectationFailure (T.unpack (describeImportError problem))
         Right table -> do
-          let suggested = suggestMapping (rawTableColumns table)
-              corrected =
-                Map.union
-                  suggested
-                  ( Map.fromList
-                      [ (FieldPropertyName, "Site Name")
-                      , (FieldBuildingValue, "Buildings")
-                      , (FieldMachineryEquipment, "M&E")
-                      ]
-                  )
-              imported = importWithMapping corrected table
-          valueSummaryLocationCount (sovImportSummary imported) `shouldBe` 6
+          let withoutBuildings = Map.delete FieldBuildingValue (suggestMapping (rawTableColumns table))
+              imported = importWithMapping withoutBuildings table
+          -- Source TIV is still used, but the gap is visible, not hidden.
           valueSummaryTiv (sovImportSummary imported) `shouldBe` Money 67341000
-          valueSummaryReconciliation (sovImportSummary imported) `shouldBe` ReconciliationAgrees
-          concatMap sovRowWarnings (sovImportRows imported) `shouldBe` []
+          case valueSummaryReconciliation (sovImportSummary imported) of
+            ReconciliationDiffers gap -> gap `shouldSatisfy` (> Money 0)
+            other -> expectationFailure ("expected a gap, got " ++ show other)
 
     it "starts at row 4 when title rows sit above the headings" $ do
       result <- importSovFile (fixtureFolder </> "Awkward 3 title rows above the header.csv")
