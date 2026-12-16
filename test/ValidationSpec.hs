@@ -208,6 +208,8 @@ spec = do
               , ClaimProblem (DeductibleRuleForOtherPeril PerilFlood PerilEarthquake)
               , ClaimProblem (LayerInOtherCurrency USD (Money 0) (Money 1000))
               , ClaimProblem (TowerLayersOverlap (Money 0) (Money 1000) (Money 0))
+              , ClaimProblem OccurrenceHasNoPerils
+              , ClaimProblem (PerilAppearsTwice PerilFlood)
               , ClaimProblem (ClaimDeductibleProblem LocationNameMissing)
               , ClaimProblem (ClaimPerilProblem (LossCannotBeNegative (Money (-1))))
               ]

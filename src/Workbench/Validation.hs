@@ -399,5 +399,8 @@ explainClaim err =
       "Two layers cover the same slice: the layer from " <> renderMoney lowerAttachment <> " to "
         <> renderMoney lowerTop <> " overlaps a layer attaching at " <> renderMoney upperAttachment
         <> ". The loss would be paid twice, so the tower is refused."
+    OccurrenceHasNoPerils -> "The occurrence has no peril loss in it. Add at least one peril with its damage."
+    PerilAppearsTwice peril ->
+      perilLabel peril <> " appears twice in the occurrence. Give each peril once, with all of its locations together."
     ClaimDeductibleProblem inner -> explainDeductible inner
     ClaimPerilProblem inner -> explainPeril inner

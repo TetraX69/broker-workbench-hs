@@ -66,13 +66,19 @@ module Workbench.ClaimRecovery
   , MarketRecovery (..)
   , ClaimWarning (..)
   , ClaimError (..)
+  , DeductibleWording (..)
+  , PerilLoss (..)
+  , OccurrenceInput (..)
+  , PerilOutcome (..)
   , recoverClaim
+  , recoverOccurrence
     -- * Checks
   , claimReconciles
   ) where
 
 import Data.Bifunctor (first)
 import Data.List (sortOn)
+import Data.Ord (Down (..))
 import Data.Text (Text)
 import Data.Time (Day)
 import Workbench.Currency
@@ -135,6 +141,53 @@ data ClaimInput = ClaimInput
   , claimInputTower :: [TowerLayer]
   }
 
+-- | How the policy treats two perils in one occurrence.
+data DeductibleWording
+  = HighestDeductibleApplies
+  -- ^ Anti-stacking: only the single highest deductible applies to the whole
+  -- occurrence.
+  | SeparatePerPerilDeductible
+  -- ^ Each peril bears its own deductible on its own loss.
+  deriving (Eq, Show)
+
+-- | The damage one peril did in an occurrence, with that peril's deductible
+-- rule. Give each peril once; put all its locations in one list.
+data PerilLoss = PerilLoss
+  { perilLossPeril :: Peril
+  , perilLossDeductibleRule :: DeductibleRule
+  , perilLossLosses :: [LocationLoss]
+  }
+
+-- | A whole occurrence, such as one storm that did wind and flood damage.
+data OccurrenceInput = OccurrenceInput
+  { occurrenceInputAccountCurrency :: Currency
+  , occurrenceInputDateOfLoss :: Day
+  , occurrenceInputPolicyInception :: Day
+  , occurrenceInputPolicyExpiry :: Day
+  , occurrenceInputDeductibleWording :: DeductibleWording
+  , occurrenceInputExposures :: [LocationExposure]
+  , occurrenceInputPerilLosses :: [PerilLoss]
+  , occurrenceInputPerilCover :: PerilCover
+  , occurrenceInputPeriodUse :: PolicyPeriodUse
+  , occurrenceInputTower :: [TowerLayer]
+  }
+
+-- | What happened to one peril's loss on its way to the tower.
+data PerilOutcome = PerilOutcome
+  { perilOutcomePeril :: Peril
+  , perilOutcomeDeductibleDetail :: DeductibleOutcome
+  -- ^ The peril's own deductible worked on its own loss.
+  , perilOutcomeGrossLoss :: Money
+  , perilOutcomeDeductibleBorne :: Money
+  -- ^ The part of the occurrence deductible charged against this peril.
+  , perilOutcomeNetAfterDeductible :: Money
+  , perilOutcomeSublimitCappedReduction :: Money
+  -- ^ What this peril's own sublimit cut off.
+  , perilOutcomeLimitedBy :: RecoveryLimit
+  , perilOutcomeRecovery :: Money
+  }
+  deriving (Eq, Show)
+
 -- | One carrier's recovery.
 data MarketRecovery = MarketRecovery
   { marketRecoveryMarket :: Text
@@ -184,7 +237,8 @@ data ClaimResult = ClaimResult
   -- ^ Each carrier's recovery across all layers, in order of first appearance.
   , claimResultPeriodUse :: PolicyPeriodUse
   -- ^ The period after this occurrence has eroded any aggregate.
-  , claimResultDeductibleDetail :: DeductibleOutcome
+  , claimResultPerilBreakdown :: [PerilOutcome]
+  -- ^ One entry per peril in the occurrence, in the order given.
   , claimResultWarnings :: [ClaimWarning]
   }
   deriving (Eq, Show)
@@ -202,6 +256,9 @@ data ClaimError
   -- ^ The account currency, and the attachment and limit of the layer.
   | TowerLayersOverlap Money Money Money
   -- ^ Attachment and top of the lower layer, attachment of the one above it.
+  | OccurrenceHasNoPerils
+  | PerilAppearsTwice Peril
+  -- ^ Give each peril once, with all its locations in one list.
   | ClaimDeductibleProblem DeductibleError
   | ClaimPerilProblem PerilError
   deriving (Eq, Show)
@@ -209,79 +266,211 @@ data ClaimError
 -- ---------------------------------------------------------------------------
 -- The waterfall
 
--- | Work one occurrence through deductible, sublimit, tower and markets.
+-- | Work one single-peril occurrence through deductible, sublimit, tower and
+-- markets. This is the multi-peril engine with one peril in it.
 recoverClaim :: ClaimInput -> Either ClaimError ClaimResult
-recoverClaim input = do
-  checkPolicyPeriod input
-  checkRulePeril input
-  checkTower input
-  outcome <-
-    first
-      ClaimDeductibleProblem
-      (calculateDeductible (claimInputDeductibleRule input) (claimInputExposures input) (claimInputLosses input))
-  let netAfterDeductible = outcomePayableAfterDeductible outcome
-  recovery <-
-    first
-      ClaimPerilProblem
-      (recoverLoss (claimInputPerilCover input) (claimInputPeril input) netAfterDeductible (claimInputPeriodUse input))
-  let insuredRecovery = recoveryAmount recovery
-  let sortedTower = sortOn (layerAttachment . towerLayerLayer) (claimInputTower input)
+recoverClaim input =
+  recoverOccurrence
+    OccurrenceInput
+      { occurrenceInputAccountCurrency = claimInputAccountCurrency input
+      , occurrenceInputDateOfLoss = claimInputDateOfLoss input
+      , occurrenceInputPolicyInception = claimInputPolicyInception input
+      , occurrenceInputPolicyExpiry = claimInputPolicyExpiry input
+      , occurrenceInputDeductibleWording = HighestDeductibleApplies
+      , occurrenceInputExposures = claimInputExposures input
+      , occurrenceInputPerilLosses =
+          [ PerilLoss
+              { perilLossPeril = claimInputPeril input
+              , perilLossDeductibleRule = claimInputDeductibleRule input
+              , perilLossLosses = claimInputLosses input
+              }
+          ]
+      , occurrenceInputPerilCover = claimInputPerilCover input
+      , occurrenceInputPeriodUse = claimInputPeriodUse input
+      , occurrenceInputTower = claimInputTower input
+      }
+
+-- | Work one occurrence, possibly with several perils, through deductible,
+-- sublimits, programme limit, tower and markets.
+--
+-- Insurance view, step by step:
+--
+-- 1. Each peril's deductible is worked out on its own loss (flat, or per
+--    unit per location with minimum and maximum).
+-- 2. The wording decides what the insured actually bears. Under
+--    'HighestDeductibleApplies' only the single highest deductible is taken
+--    off the occurrence, never two stacked. It is charged first against the
+--    loss of the peril whose deductible it is, and any part of it beyond that
+--    peril's loss runs on to the other perils, highest deductible first.
+--    Under 'SeparatePerPerilDeductible' each peril bears its own.
+-- 3. Each peril's net loss is capped by its own sublimit (per occurrence, or
+--    what is left of its annual aggregate). Aggregates are eroded and carried
+--    from one peril to the next.
+-- 4. The perils' recoveries are added up and capped at the programme limit.
+-- 5. That total goes through the tower and the markets exactly as for a
+--    single peril.
+recoverOccurrence :: OccurrenceInput -> Either ClaimError ClaimResult
+recoverOccurrence input = do
+  checkPolicyPeriod
+    (occurrenceInputDateOfLoss input)
+    (occurrenceInputPolicyInception input)
+    (occurrenceInputPolicyExpiry input)
+  checkPerilLosses (occurrenceInputPerilLosses input)
+  checkTower (occurrenceInputAccountCurrency input) (occurrenceInputTower input)
+  details <- calculateAllDeductibles input
+  let shares = chargeDeductibles (occurrenceInputDeductibleWording input) details
+  (perilOutcomes, periodUse) <-
+    recoverPerils
+      (occurrenceInputPerilCover input)
+      (occurrenceInputPeriodUse input)
+      (zip3 (occurrenceInputPerilLosses input) details shares)
+  let grossLoss = sumMoney (map perilOutcomeGrossLoss perilOutcomes)
+  let deductibleBorne = sumMoney (map perilOutcomeDeductibleBorne perilOutcomes)
+  let netAfterDeductible = subtractMoney grossLoss deductibleBorne
+  let perilRecoveries = sumMoney (map perilOutcomeRecovery perilOutcomes)
+  let programmeCap = perilCoverProgrammeLimit (occurrenceInputPerilCover input)
+  let insuredRecovery = if perilRecoveries > programmeCap then programmeCap else perilRecoveries
+  let sortedTower = sortOn (layerAttachment . towerLayerLayer) (occurrenceInputTower input)
   let layerResults = map (recoverLayer insuredRecovery) sortedTower
   let layerLossTotal = sumMoney (map layerRecoveryAmount layerResults)
   let unplacedTotal = sumMoney (map layerRecoveryUnplaced layerResults)
   let marketTotal = subtractMoney layerLossTotal unplacedTotal
   pure
     ClaimResult
-      { claimResultGrossLoss = outcomeTotalLoss outcome
-      , claimResultDeductibleBorne = outcomeDeductibleApplied outcome
+      { claimResultGrossLoss = grossLoss
+      , claimResultDeductibleBorne = deductibleBorne
       , claimResultNetAfterDeductible = netAfterDeductible
       , claimResultSublimitCappedReduction = subtractMoney netAfterDeductible insuredRecovery
-      , claimResultLimitedBy = recoveryLimitedBy recovery
+      , claimResultLimitedBy = overallLimit (perilRecoveries > programmeCap) perilOutcomes
       , claimResultTotalInsuredRecovery = insuredRecovery
       , claimResultLayers = layerResults
       , claimResultUninsuredExcess = subtractMoney insuredRecovery layerLossTotal
       , claimResultUnplacedRetention = unplacedTotal
       , claimResultTotalMarketRecovery = marketTotal
       , claimResultMarketTotals = marketTotals layerResults
-      , claimResultPeriodUse = recoveryPeriodUse recovery
-      , claimResultDeductibleDetail = outcome
+      , claimResultPeriodUse = periodUse
+      , claimResultPerilBreakdown = perilOutcomes
       , claimResultWarnings = concatMap layerWarning sortedTower
       }
 
+-- | What limited the occurrence overall: the programme limit if it cut the
+-- combined recovery, otherwise the first peril that was cut by its sublimit.
+overallLimit :: Bool -> [PerilOutcome] -> RecoveryLimit
+overallLimit programmeLimitBit perilOutcomes
+  | programmeLimitBit = LimitedByProgrammeLimit
+  | otherwise =
+      case [limit | limit <- map perilOutcomeLimitedBy perilOutcomes, limit /= NotLimited] of
+        (first' : _) -> first'
+        [] -> NotLimited
+
 -- | The loss must fall inside the policy period.
-checkPolicyPeriod :: ClaimInput -> Either ClaimError ()
-checkPolicyPeriod input
+checkPolicyPeriod :: Day -> Day -> Day -> Either ClaimError ()
+checkPolicyPeriod lossDay inception expiry
   | expiry < inception = Left (PolicyPeriodBackwards inception expiry)
   | lossDay < inception || lossDay > expiry = Left (DateOfLossOutsidePolicyPeriod lossDay inception expiry)
   | otherwise = Right ()
+
+-- | There must be at least one peril, each peril at most once, and each
+-- deductible rule must be the one for its own peril.
+checkPerilLosses :: [PerilLoss] -> Either ClaimError ()
+checkPerilLosses [] = Left OccurrenceHasNoPerils
+checkPerilLosses perilLosses = do
+  mapM_ checkRule perilLosses
+  checkNoRepeat (map perilLossPeril perilLosses)
   where
-    inception :: Day
-    inception = claimInputPolicyInception input
+    checkRule :: PerilLoss -> Either ClaimError ()
+    checkRule perilLoss =
+      let rulePeril = deductiblePeril (perilLossDeductibleRule perilLoss)
+       in if rulePeril /= perilLossPeril perilLoss
+            then Left (DeductibleRuleForOtherPeril (perilLossPeril perilLoss) rulePeril)
+            else Right ()
 
-    expiry :: Day
-    expiry = claimInputPolicyExpiry input
+    checkNoRepeat :: [Peril] -> Either ClaimError ()
+    checkNoRepeat [] = Right ()
+    checkNoRepeat (peril : rest)
+      | peril `elem` rest = Left (PerilAppearsTwice peril)
+      | otherwise = checkNoRepeat rest
 
-    lossDay :: Day
-    lossDay = claimInputDateOfLoss input
-
--- | The deductible rule must be the one for the peril that caused the loss.
-checkRulePeril :: ClaimInput -> Either ClaimError ()
-checkRulePeril input
-  | rulePeril /= claimInputPeril input = Left (DeductibleRuleForOtherPeril (claimInputPeril input) rulePeril)
-  | otherwise = Right ()
+-- | The deductible of every peril, worked on its own loss.
+calculateAllDeductibles :: OccurrenceInput -> Either ClaimError [DeductibleOutcome]
+calculateAllDeductibles input = mapM calculateOne (occurrenceInputPerilLosses input)
   where
-    rulePeril :: Peril
-    rulePeril = deductiblePeril (claimInputDeductibleRule input)
+    calculateOne :: PerilLoss -> Either ClaimError DeductibleOutcome
+    calculateOne perilLoss =
+      first
+        ClaimDeductibleProblem
+        (calculateDeductible (perilLossDeductibleRule perilLoss) (occurrenceInputExposures input) (perilLossLosses perilLoss))
+
+-- | How much of the deductible the insured bears against each peril's loss,
+-- in the order the perils were given.
+chargeDeductibles :: DeductibleWording -> [DeductibleOutcome] -> [Money]
+chargeDeductibles SeparatePerPerilDeductible details = map outcomeDeductibleApplied details
+chargeDeductibles HighestDeductibleApplies details =
+  [lookupShare index | index <- [0 .. length details - 1]]
+  where
+    involved :: [(Int, DeductibleOutcome)]
+    involved = [(index, detail) | (index, detail) <- zip [0 ..] details, outcomeTotalLoss detail > zeroMoney]
+
+    highest :: Money
+    highest = maximum (zeroMoney : [outcomeDeductibleCalculated detail | (_, detail) <- involved])
+
+    -- The highest deductible, shared out below. 'spread' never charges a
+    -- peril more than its own loss, so the total can never pass the loss.
+    toCharge :: Money
+    toCharge = highest
+
+    -- Highest deductible first; the sort is stable so ties keep input order.
+    chargeOrder :: [(Int, DeductibleOutcome)]
+    chargeOrder = sortOn (Down . outcomeDeductibleCalculated . snd) involved
+
+    shares :: [(Int, Money)]
+    shares = spread toCharge chargeOrder
+
+    spread :: Money -> [(Int, DeductibleOutcome)] -> [(Int, Money)]
+    spread _ [] = []
+    spread remaining ((index, detail) : rest) =
+      let loss = outcomeTotalLoss detail
+          taken = if remaining > loss then loss else remaining
+       in (index, taken) : spread (subtractMoney remaining taken) rest
+
+    lookupShare :: Int -> Money
+    lookupShare index =
+      case [amount | (shareIndex, amount) <- shares, shareIndex == index] of
+        (amount : _) -> amount
+        [] -> zeroMoney
+
+-- | Apply each peril's sublimit to its net loss, carrying the annual
+-- aggregates from one peril to the next.
+recoverPerils ::
+  PerilCover ->
+  PolicyPeriodUse ->
+  [(PerilLoss, DeductibleOutcome, Money)] ->
+  Either ClaimError ([PerilOutcome], PolicyPeriodUse)
+recoverPerils _ use [] = Right ([], use)
+recoverPerils cover use ((perilLoss, detail, borne) : rest) = do
+  let gross = outcomeTotalLoss detail
+  let net = subtractMoney gross borne
+  recovery <- first ClaimPerilProblem (recoverLoss cover (perilLossPeril perilLoss) net use)
+  (others, finalUse) <- recoverPerils cover (recoveryPeriodUse recovery) rest
+  let outcome =
+        PerilOutcome
+          { perilOutcomePeril = perilLossPeril perilLoss
+          , perilOutcomeDeductibleDetail = detail
+          , perilOutcomeGrossLoss = gross
+          , perilOutcomeDeductibleBorne = borne
+          , perilOutcomeNetAfterDeductible = net
+          , perilOutcomeSublimitCappedReduction = subtractMoney net (recoveryAmount recovery)
+          , perilOutcomeLimitedBy = recoveryLimitedBy recovery
+          , perilOutcomeRecovery = recoveryAmount recovery
+          }
+  pure (outcome : others, finalUse)
 
 -- | One currency, and no layers on top of each other.
-checkTower :: ClaimInput -> Either ClaimError ()
-checkTower input = do
-  mapM_ checkCurrency (claimInputTower input)
-  checkNoOverlap (sortOn (layerAttachment . towerLayerLayer) (claimInputTower input))
+checkTower :: Currency -> [TowerLayer] -> Either ClaimError ()
+checkTower account layers = do
+  mapM_ checkCurrency layers
+  checkNoOverlap (sortOn (layerAttachment . towerLayerLayer) layers)
   where
-    account :: Currency
-    account = claimInputAccountCurrency input
-
     checkCurrency :: TowerLayer -> Either ClaimError ()
     checkCurrency tower =
       let layer = towerLayerLayer tower
