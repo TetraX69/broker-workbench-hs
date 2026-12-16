@@ -1,0 +1,99 @@
+Record,Insured,MRC ID,Layer,Layer type,Limit,Attachment,Currency,MRC,UMR,Lead,Lines,Written total (%),Order (%),Signed total (%),Gross premium (100%),Brokerage (%),Status,Platform,Bound on
+#609,Brackenmoor Paper Company,SC-000009-P01-M01,P$25m,Primary,25000000,0,USD,,,,,,,,,,In progress,,
+#609,Brackenmoor Paper Company,SC-000009-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,,,,,,,,,,In progress,,
+#609,Brackenmoor Paper Company,SC-000009-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,,,,,,,,,,In progress,,
+#610,City of Penhallow Falls,SC-000010-P01-M01,P$25m,Primary,25000000,0,USD,,,,,,,,,,In progress,,
+#610,City of Penhallow Falls,SC-000010-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,,,,,,,,,,In progress,,
+#611,Ardent Vale Medical Partners LLC,SC-000011-P01-M01,P$25m,Primary,25000000,0,USD,,,,,,,,,,In progress,,
+#611,Ardent Vale Medical Partners LLC,SC-000011-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,,,,,,,,,,In progress,,
+#611,Ardent Vale Medical Partners LLC,SC-000011-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,,,,,,,,,,In progress,,
+#612,Wexcombe University Foundation,SC-000012-P01-M01,QS$100m,Quota Share,100000000,0,USD,,,,,,,,,,In progress,,
+#613,Stonecroft Retail Holdings Inc,SC-000013-P01-M01,P$50m,Primary,50000000,0,USD,,,,,,,,,,In progress,,
+#613,Stonecroft Retail Holdings Inc,SC-000013-P01-M02,$50m xs $50m,Excess of Loss,50000000,50000000,USD,,,,,,,,,,In progress,,
+#613,Stonecroft Retail Holdings Inc,SC-000013-P01-M03,$100m xs $100m,Excess of Loss,100000000,100000000,USD,,,,,,,,,,In progress,,
+#614,Lowther Quay Recycling Inc,SC-000014-P01-M01,P$25m,Primary,25000000,0,USD,,,,,,,,,,In progress,,
+#615,Sable Creek Power Partners LP,SC-000015-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,,Axa XL,3,57.5,,,572000,17.5,In progress,,
+#615,Sable Creek Power Partners LP,SC-000015-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Lancashire Syndicates Ltd,2,47.5,,,147000,15,In progress,,
+#615,Sable Creek Power Partners LP,SC-000015-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,,Chaucer Syndicates Limited,3,60,,,98000,17.5,In progress,,
+#616,Fennimore & Dace Brewing Company,SC-000016-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,,Canopius Managing Agents Limited,3,52.5,,,333500,12.5,In progress,,
+#616,Fennimore & Dace Brewing Company,SC-000016-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Beazley Furlonge Limited,2,47.5,,,73000,10,In progress,,
+#617,Thackeray Mills Manufacturing Ltd,SC-000017-P01-M01,P$25m,Primary,25000000,0,CAD,P25-A,,Liberty Managing Agency Ltd,3,57.5,,,515500,15,In progress,,
+#617,Thackeray Mills Manufacturing Ltd,SC-000017-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,CAD,X25x25-A,,Inigo,2,42.5,,,132500,10,In progress,,
+#617,Thackeray Mills Manufacturing Ltd,SC-000017-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,,Talbot Underwriting Ltd,2,42.5,,,88500,17.5,In progress,,
+#618,Corliss Harbor Hotels LLC,SC-000018-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,,Canopius Managing Agents Limited,3,50,,,391000,17.5,In progress,,
+#618,Corliss Harbor Hotels LLC,SC-000018-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Inigo,2,47.5,,,100500,15,In progress,,
+#618,Corliss Harbor Hotels LLC,SC-000018-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,,Liberty Managing Agency Ltd,2,42.5,,,67000,10,In progress,,
+#619,Harcastle Family Trust,SC-000019-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,,Hiscox Syndicates Limited,2,37.5,,,134000,15,In progress,,
+#620,Redlynch Residential Communities LLC,SC-000020-P01-M01,P$50m,Primary,50000000,0,USD,P50-A,,MS Amlin Underwriting Limited,4,95,,,500000,10,In progress,,
+#620,Redlynch Residential Communities LLC,SC-000020-P01-M02,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,,Inigo,4,97.5,,,132500,12.5,In progress,,
+#620,Redlynch Residential Communities LLC,SC-000020-P01-M03,$100m xs $100m,Excess of Loss,100000000,100000000,USD,X100x100-A,,Atrium Underwriters Limited,4,95,,,103000,17.5,In progress,,
+#621,Dunstan Yard Auto Components Inc,SC-000021-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,,Chaucer Syndicates Limited,6,117.5,,,413500,17.5,In progress,,
+#621,Dunstan Yard Auto Components Inc,SC-000021-P01-M02,P$25m,Primary,25000000,0,USD,P25-B,,Apollo Syndicate Management Ltd,5,77.5,,,388500,17.5,In progress,,
+#621,Dunstan Yard Auto Components Inc,SC-000021-P01-M03,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Atrium Underwriters Limited,4,92.5,,,90500,10,In progress,,
+#622,Marlpit Senior Living Holdings LLC,SC-000022-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,,Tokio Marine Kiln Syndicates Ltd,4,82.5,,,330500,10,In progress,,
+#622,Marlpit Senior Living Holdings LLC,SC-000022-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Talbot Underwriting Ltd,4,85,,,85000,17.5,In progress,,
+#622,Marlpit Senior Living Holdings LLC,SC-000022-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,,Beazley Furlonge Limited,3,65,,,56500,10,In progress,,
+#623,Verrall Plastics Group Inc,SC-000023-P01-M01,$4m xs $1m,Deductible Buy Down,4000000,1000000,USD,D4x1-A,,MS Amlin Underwriting Limited,5,85,,,28000,15,In progress,,
+#623,Verrall Plastics Group Inc,SC-000023-P01-M02,P$25m,Primary,25000000,0,USD,P25-A,,Beazley Furlonge Limited,5,82.5,,,154000,15,In progress,,
+#623,Verrall Plastics Group Inc,SC-000023-P01-M03,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Liberty Managing Agency Ltd,5,90,,,51500,12.5,In progress,,
+#624,Oxbow Terminal Railroad Company,SC-000024-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,,Chaucer Syndicates Limited,7,127.5,,,246000,15,In progress,,
+#624,Oxbow Terminal Railroad Company,SC-000024-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Liberty Managing Agency Ltd,4,92.5,,,63000,15,In progress,,
+#624,Oxbow Terminal Railroad Company,SC-000024-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,,Apollo Syndicate Management Ltd,5,102.5,,,42000,15,In progress,,
+#625,Ashgrove Distribution Canada Inc,SC-000025-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA27625A,Tokio Marine Kiln Syndicates Ltd,4,105,100,100,105500,12.5,In progress,,
+#625,Ashgrove Distribution Canada Inc,SC-000025-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA27625B,MS Amlin Underwriting Limited,4,105,100,100,23000,17.5,In progress,,
+#626,Lindisvale Outlet Centers LP,SC-000026-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA27626A,Inigo,5,112.5,100,100,199500,15,Signed,,
+#626,Lindisvale Outlet Centers LP,SC-000026-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA27626B,Chaucer Syndicates Limited,4,105,100,100,51500,10,Signed,,
+#626,Lindisvale Outlet Centers LP,SC-000026-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA27626C,Canopius Managing Agents Limited,6,122.5,100,100,34000,12.5,Signed,,
+#627,Halvorsen Street Properties Trust,SC-000027-P01-M01,P$50m,Primary,50000000,0,USD,P50-A,B9999PNA27627A,Atrium Underwriters Limited,6,102.5,60,60,2277000,15,Bound,PPL,11 Dec 2026
+#627,Halvorsen Street Properties Trust,SC-000027-P01-M02,P$50m,Primary,50000000,0,USD,P50-B,B9999PNA27627B,Apollo Syndicate Management Ltd,5,70,40,40,2140500,15,Bound,PPL,11 Dec 2026
+#627,Halvorsen Street Properties Trust,SC-000027-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA27627C,Chaucer Syndicates Limited,4,105,100,100,645000,15,Signed,,
+#627,Halvorsen Street Properties Trust,SC-000027-P01-M04,$150m xs $100m,Excess of Loss,150000000,100000000,USD,X150x100-A,B9999PNA27627D,QBE Underwriting Limited,6,105,100,100,531500,12.5,Signed,,
+#627,Halvorsen Street Properties Trust,SC-000027-P01-M05,$250m xs $250m,Excess of Loss,250000000,250000000,USD,X250x250-A,B9999PNA27627E,Inigo,4,105,100,100,341500,12.5,Signed,,
+#628,Tolland Reach Storage Partners LLC,SC-000028-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26628A,Tokio Marine Kiln Syndicates Ltd,5,112.5,100,100,213500,10,Signed,,
+#628,Tolland Reach Storage Partners LLC,SC-000028-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26628B,Axa XL,4,105,100,100,47000,12.5,Signed,,
+#629,Wintermere Office Properties LLC,SC-000029-P01-M01,QS$100m,Quota Share,100000000,0,USD,QS100-A,B9999PNA26629A,Chaucer Syndicates Limited,6,105,100,100,807000,15,Bound,PPL,26 Nov 2026
+#630,Greywell Steel Fabricators Inc,SC-000030-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26630A,Beazley Furlonge Limited,5,112.5,100,100,343000,12.5,Bound,Whitespace,5 Dec 2026
+#630,Greywell Steel Fabricators Inc,SC-000030-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26630B,Hiscox Syndicates Limited,4,105,100,100,88000,10,Bound,Whitespace,5 Dec 2026
+#630,Greywell Steel Fabricators Inc,SC-000030-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA26630C,Talbot Underwriting Ltd,5,105,100,100,59000,10,Bound,Whitespace,5 Dec 2026
+#631,Calder Ridge Cold Storage LLC,SC-000031-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26631A,Beazley Furlonge Limited,4,105,100,100,578500,10,Bound,PPL,24 Feb 2026
+#631,Calder Ridge Cold Storage LLC,SC-000031-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26631B,Inigo,4,105,100,100,149000,12.5,Bound,PPL,24 Feb 2026
+#631,Calder Ridge Cold Storage LLC,SC-000031-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA26631C,Apollo Syndicate Management Ltd,5,110,100,100,99000,10,Bound,PPL,24 Feb 2026
+#632,Bexmoor Chemical Coatings LLC,SC-000032-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26632A,Brit Syndicates Limited,5,115,100,100,353500,10,Bound,PPL,11 Feb 2026
+#632,Bexmoor Chemical Coatings LLC,SC-000032-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26632B,Lancashire Syndicates Ltd,5,110,100,100,91000,12.5,Bound,PPL,11 Feb 2026
+#632,Bexmoor Chemical Coatings LLC,SC-000032-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA26632C,Inigo,5,107.5,100,100,60500,15,Bound,PPL,11 Feb 2026
+#633,Northcliff Surgical Centers PC,SC-000033-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26633A,Inigo,6,115,100,100,106000,15,Bound,PPL,30 Jan 2026
+#634,Saltram Gate Resorts Inc,SC-000034-P01-M01,P$50m,Primary,50000000,0,USD,P50-A,B9999PNA26634A,Liberty Managing Agency Ltd,5,105,100,100,530500,10,Bound,Other,21 Jan 2026
+#634,Saltram Gate Resorts Inc,SC-000034-P01-M02,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA26634B,Inigo,5,105,100,100,140500,15,Bound,Other,21 Jan 2026
+#634,Saltram Gate Resorts Inc,SC-000034-P01-M03,$100m xs $100m,Excess of Loss,100000000,100000000,USD,X100x100-A,B9999PNA26634C,Tokio Marine Kiln Syndicates Ltd,4,105,100,100,109000,15,Bound,Other,21 Jan 2026
+#635,Wrenfield Solar Holdings LLC,SC-000035-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26635A,Talbot Underwriting Ltd,6,112.5,100,100,368500,15,Bound,PPL,6 Jan 2026
+#635,Wrenfield Solar Holdings LLC,SC-000035-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26635B,Liberty Managing Agency Ltd,4,105,100,100,81000,17.5,Bound,PPL,6 Jan 2026
+#636,Pemberley Cross Shopping Trust,SC-000036-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26636A,Tokio Marine Kiln Syndicates Ltd,5,105,100,100,319500,17.5,Bound,PPL,4 Jan 2026
+#636,Pemberley Cross Shopping Trust,SC-000036-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26636B,QBE Underwriting Limited,4,105,100,100,82000,10,Bound,PPL,4 Jan 2026
+#636,Pemberley Cross Shopping Trust,SC-000036-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA26636C,Axa XL,5,115,100,100,55000,17.5,Bound,PPL,4 Jan 2026
+#637,Islington Forge Works Inc,SC-000037-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26637A,Lancashire Syndicates Ltd,5,107.5,100,100,204000,10,Bound,Whitespace,29 Dec 2025
+#637,Islington Forge Works Inc,SC-000037-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26637B,Lancashire Syndicates Ltd,4,105,100,100,45000,10,Bound,Whitespace,29 Dec 2025
+#638,Cawdor Lane Student Housing LLC,SC-000038-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26638A,Chaucer Syndicates Limited,6,115,100,100,392000,10,Bound,PPL,25 Dec 2025
+#638,Cawdor Lane Student Housing LLC,SC-000038-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26638B,Canopius Managing Agents Limited,5,105,100,100,101000,12.5,Bound,PPL,25 Dec 2025
+#638,Cawdor Lane Student Housing LLC,SC-000038-P01-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA26638C,Apollo Syndicate Management Ltd,4,105,100,100,67000,12.5,Bound,PPL,25 Dec 2025
+#639,Hartsop Valley Water Authority,SC-000039-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA25639A,Beazley Furlonge Limited,6,112.5,100,100,335500,15,Bound,PPL,20 Dec 2025
+#639,Hartsop Valley Water Authority,SC-000039-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA25639B,Hiscox Syndicates Limited,5,107.5,100,100,73500,12.5,Bound,PPL,20 Dec 2025
+#640,Glenrothes Packaging Canada Ltd,SC-000040-P01-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA25640A,MS Amlin Underwriting Limited,5,105,100,100,187500,15,Bound,PPL,9 Dec 2025
+#640,Glenrothes Packaging Canada Ltd,SC-000040-P01-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA25640B,Chaucer Syndicates Limited,4,105,100,100,41000,12.5,Bound,PPL,9 Dec 2025
+#643,Northcliff Surgical Centers PC,SC-000033-P02-M01,P$25m,Primary,25000000,0,USD,P25-A,,Inigo,3,65,,,100500,15,In progress,,
+#644,Saltram Gate Resorts Inc,SC-000034-P02-M01,P$50m,Primary,50000000,0,USD,P50-A,,Liberty Managing Agency Ltd,3,50,,,543500,10,In progress,,
+#644,Saltram Gate Resorts Inc,SC-000034-P02-M02,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,,Inigo,3,50,,,144000,15,In progress,,
+#644,Saltram Gate Resorts Inc,SC-000034-P02-M03,$100m xs $100m,Excess of Loss,100000000,100000000,USD,X100x100-A,,Tokio Marine Kiln Syndicates Ltd,2,52.5,,,111500,15,In progress,,
+#645,Wrenfield Solar Holdings LLC,SC-000035-P02-M01,P$25m,Primary,25000000,0,USD,P25-A,,Talbot Underwriting Ltd,3,55,,,409000,15,In progress,,
+#645,Wrenfield Solar Holdings LLC,SC-000035-P02-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Liberty Managing Agency Ltd,2,57.5,,,90000,17.5,In progress,,
+#646,Pemberley Cross Shopping Trust,SC-000036-P02-M01,P$25m,Primary,25000000,0,USD,P25-B,,Apollo Syndicate Management Ltd,5,92.5,,,378000,17.5,In progress,,
+#646,Pemberley Cross Shopping Trust,SC-000036-P02-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,QBE Underwriting Limited,4,110,,,97000,10,In progress,,
+#646,Pemberley Cross Shopping Trust,SC-000036-P02-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,,Axa XL,4,92.5,,,65000,17.5,In progress,,
+#647,Islington Forge Works Inc,SC-000037-P02-M01,P$25m,Primary,25000000,0,USD,P25-A,,Lancashire Syndicates Ltd,4,90,,,181000,10,In progress,,
+#647,Islington Forge Works Inc,SC-000037-P02-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Lancashire Syndicates Ltd,4,102.5,,,40000,10,In progress,,
+#648,Cawdor Lane Student Housing LLC,SC-000038-P02-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA27648A,Chaucer Syndicates Limited,5,105,100,100,437000,10,Bound,PPL,12 Dec 2026
+#648,Cawdor Lane Student Housing LLC,SC-000038-P02-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA27648B,Canopius Managing Agents Limited,5,105,100,100,112500,12.5,Signed,,
+#648,Cawdor Lane Student Housing LLC,SC-000038-P02-M03,$50m xs $50m,Excess of Loss,50000000,50000000,USD,X50x50-A,B9999PNA27648C,Apollo Syndicate Management Ltd,5,115,100,100,74500,12.5,Signed,,
+#649,Hartsop Valley Water Authority,SC-000039-P02-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26649A,Beazley Furlonge Limited,5,105,100,100,309000,15,In progress,,
+#649,Hartsop Valley Water Authority,SC-000039-P02-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,,Hiscox Syndicates Limited,5,105,,,67500,12.5,In progress,,
+#650,Glenrothes Packaging Canada Ltd,SC-000040-P02-M01,P$25m,Primary,25000000,0,USD,P25-A,B9999PNA26650A,MS Amlin Underwriting Limited,4,105,100,100,229000,15,Bound,PPL,8 Dec 2026
+#650,Glenrothes Packaging Canada Ltd,SC-000040-P02-M02,$25m xs $25m,Excess of Loss,25000000,25000000,USD,X25x25-A,B9999PNA26650B,Chaucer Syndicates Limited,4,105,100,100,50000,12.5,Bound,PPL,8 Dec 2026

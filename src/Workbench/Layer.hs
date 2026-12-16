@@ -1,0 +1,222 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | Layers of a placement: the tower of limits and attachment points.
+--
+-- Insurance view: a layer is one slice of the programme, for example
+-- "$25m xs $25m" (a limit of 25 million attaching at 25 million). The broker
+-- chooses the layer type; the workbench never works it out from the limit and
+-- the attachment (the prototype did, and overwrote the broker's choice).
+--
+-- Layers that share a type, limit and attachment form a /layer group/: they
+-- are alternatives for the same slice of cover, such as two competing Lead
+-- quotes. Orders in one group must not total more than 100%.
+module Workbench.Layer
+  ( -- * Layers
+    LayerType (..)
+  , layerTypeLabel
+  , parseLayerType
+  , Layer
+  , LayerError (..)
+  , LayerWarning (..)
+  , mkLayer
+  , layerType
+  , layerLimit
+  , layerAttachment
+  , layerCurrencySetting
+  , layerTop
+  , layerCurrency
+  , setLayerCurrency
+  , layerWarnings
+    -- * Layer groups
+  , LayerGroupKey (..)
+  , layerGroupKey
+  , groupByLayerGroup
+    -- * The programme
+  , programmeLimit
+  , ProgrammeTotal (..)
+  , programmeTotal
+  ) where
+
+import Data.List (sortOn)
+import Data.Text (Text)
+import qualified Data.Text as T
+import Workbench.Currency
+import Workbench.Money
+
+-- | The four layer types. The broker selects one; it is never calculated.
+data LayerType
+  = QuotaShare
+  | Primary
+  | ExcessOfLoss
+  | DeductibleBuyDown
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | The name shown to the broker.
+layerTypeLabel :: LayerType -> Text
+layerTypeLabel layerKind =
+  case layerKind of
+    QuotaShare -> "Quota Share"
+    Primary -> "Primary"
+    ExcessOfLoss -> "Excess of Loss"
+    DeductibleBuyDown -> "DBD (Deductible Buy Down)"
+
+-- | Read a layer type from the names brokers use. Unknown names give Nothing.
+parseLayerType :: Text -> Maybe LayerType
+parseLayerType text =
+  case T.toLower (T.strip text) of
+    "quota share" -> Just QuotaShare
+    "qs" -> Just QuotaShare
+    "primary" -> Just Primary
+    "excess of loss" -> Just ExcessOfLoss
+    "xol" -> Just ExcessOfLoss
+    "dbd" -> Just DeductibleBuyDown
+    "deductible buy down" -> Just DeductibleBuyDown
+    "dbd (deductible buy down)" -> Just DeductibleBuyDown
+    _ -> Nothing
+
+-- | One layer. The fields are private so that a layer can only be built
+-- through 'mkLayer', which keeps the rules below.
+data Layer = Layer
+  { layerStoredType :: LayerType
+  , layerStoredLimit :: Money
+  , layerStoredAttachment :: Money
+  , layerStoredCurrency :: CurrencySetting
+  }
+  deriving (Eq, Show)
+
+-- | Why a layer was refused.
+data LayerError
+  = LimitMustBePositive Money
+  | AttachmentCannotBeNegative Money
+  | MustAttachAtZero LayerType Money
+  deriving (Eq, Show)
+
+-- | A layer that is allowed but worth a second look. Amber, never a refusal.
+data LayerWarning
+  = ExcessOfLossAttachesAtZero
+  deriving (Eq, Show)
+
+-- | Build a layer from the type the broker selected, the limit and the
+-- attachment point. The layer follows the account currency until the broker
+-- gives it its own ('setLayerCurrency').
+--
+-- Rules: the limit is more than zero; the attachment is not negative; a
+-- Primary or Quota Share layer attaches at zero.
+mkLayer :: LayerType -> Money -> Money -> Either LayerError Layer
+mkLayer kind limit attachment
+  | limit <= zeroMoney = Left (LimitMustBePositive limit)
+  | attachment < zeroMoney = Left (AttachmentCannotBeNegative attachment)
+  | attachesAtZero kind && attachment /= zeroMoney = Left (MustAttachAtZero kind attachment)
+  | otherwise =
+      Right
+        Layer
+          { layerStoredType = kind
+          , layerStoredLimit = limit
+          , layerStoredAttachment = attachment
+          , layerStoredCurrency = InheritedCurrency
+          }
+  where
+    attachesAtZero :: LayerType -> Bool
+    attachesAtZero layerKind = layerKind == Primary || layerKind == QuotaShare
+
+-- | The layer type the broker selected.
+layerType :: Layer -> LayerType
+layerType = layerStoredType
+
+-- | The limit of the layer: how much this layer pays.
+layerLimit :: Layer -> Money
+layerLimit = layerStoredLimit
+
+-- | Where the layer starts to pay: the loss amount below which it pays nothing.
+layerAttachment :: Layer -> Money
+layerAttachment = layerStoredAttachment
+
+-- | Whether the layer follows the account currency or has its own.
+layerCurrencySetting :: Layer -> CurrencySetting
+layerCurrencySetting = layerStoredCurrency
+
+-- | The top of the layer: attachment plus limit. A "$25m xs $25m" layer
+-- tops out at 50 million.
+layerTop :: Layer -> Money
+layerTop layer = addMoney (layerAttachment layer) (layerLimit layer)
+
+-- | The currency in use, given the account currency.
+layerCurrency :: Currency -> Layer -> Currency
+layerCurrency accountCurrency layer =
+  resolveCurrency accountCurrency (layerStoredCurrency layer)
+
+-- | The broker picks a currency for the layer. Picking the account currency
+-- clears the override. Nothing is converted.
+setLayerCurrency :: Currency -> Currency -> Layer -> Layer
+setLayerCurrency accountCurrency chosen layer =
+  layer {layerStoredCurrency = chooseCurrency accountCurrency chosen}
+
+-- | Amber notes about a layer. An Excess of Loss layer attaching at zero is
+-- usually a mistake (it would be a primary), but the save is still allowed.
+layerWarnings :: Layer -> [LayerWarning]
+layerWarnings layer =
+  if layerType layer == ExcessOfLoss && layerAttachment layer == zeroMoney
+    then [ExcessOfLossAttachesAtZero]
+    else []
+
+-- | Layers with the same type, limit and attachment are one layer group.
+data LayerGroupKey = LayerGroupKey
+  { layerGroupType :: LayerType
+  , layerGroupLimit :: Money
+  , layerGroupAttachment :: Money
+  }
+  deriving (Eq, Ord, Show)
+
+-- | Which layer group a layer belongs to.
+layerGroupKey :: Layer -> LayerGroupKey
+layerGroupKey layer =
+  LayerGroupKey
+    { layerGroupType = layerType layer
+    , layerGroupLimit = layerLimit layer
+    , layerGroupAttachment = layerAttachment layer
+    }
+
+-- | Collect anything that has a layer (an MRC, a signing row) into its layer
+-- groups, in order of first appearance.
+groupByLayerGroup :: forall a. (a -> Layer) -> [a] -> [(LayerGroupKey, [a])]
+groupByLayerGroup layerOf items = foldl addItem [] items
+  where
+    addItem :: [(LayerGroupKey, [a])] -> a -> [(LayerGroupKey, [a])]
+    addItem groups item =
+      let key = layerGroupKey (layerOf item)
+       in if any ((== key) . fst) groups
+            then [(k, if k == key then members ++ [item] else members) | (k, members) <- groups]
+            else groups ++ [(key, [item])]
+
+-- | The programme limit: the most the whole tower can pay. Layers are taken
+-- from the lowest attachment up. A layer that attaches at or above the
+-- programme so far is a top-up and adds its limit (a 500m programme plus
+-- 200m xs 500m is 700m); a layer that attaches inside extends the programme
+-- to its own top. An empty tower is zero.
+--
+-- This adds the numbers as typed. Use 'programmeTotal' when the layers may be
+-- in different currencies.
+programmeLimit :: [Layer] -> Money
+programmeLimit layers = foldl addLayer zeroMoney (sortOn layerAttachment layers)
+  where
+    addLayer :: Money -> Layer -> Money
+    addLayer soFar layer
+      | soFar > zeroMoney && layerAttachment layer >= soFar = addMoney soFar (layerLimit layer)
+      | otherwise = max soFar (layerTop layer)
+
+-- | What a programme total may honestly say.
+data ProgrammeTotal
+  = NoLayers
+  | InOneCurrency Currency Money
+  | MixedNotConverted
+  -- ^ Layers are in different currencies, so no single total is shown.
+  deriving (Eq, Show)
+
+-- | The programme limit, labelled with its currency, or "mixed currencies,
+-- not converted" when the layers are not all in one currency.
+programmeTotal :: Currency -> [Layer] -> ProgrammeTotal
+programmeTotal accountCurrency layers =
+  case programmeCurrency (map (layerCurrency accountCurrency) layers) of
+    NoCurrency -> NoLayers
+    SingleCurrency currency -> InOneCurrency currency (programmeLimit layers)
+    MixedCurrencies -> MixedNotConverted

@@ -5,6 +5,10 @@ module Workbench
   ( module Workbench.Money
   , module Workbench.Currency
   , module Workbench.Identifiers
+  , module Workbench.Layer
+  , module Workbench.Line
+  , module Workbench.Pricing
+  , module Workbench.Signing
   , module Workbench.Sov.Fields
   , module Workbench.Sov.Types
   , module Workbench.Sov.Tiv
@@ -13,8 +17,12 @@ module Workbench
 
 import Workbench.Currency
 import Workbench.Identifiers
+import Workbench.Layer
+import Workbench.Line
 import Workbench.Money
 import Workbench.Sov.Fields
 import Workbench.Sov.Import
 import Workbench.Sov.Tiv
+import Workbench.Pricing
+import Workbench.Signing
 import Workbench.Sov.Types

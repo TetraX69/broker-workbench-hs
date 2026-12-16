@@ -60,6 +60,10 @@ library
         Workbench.Money
         Workbench.Currency
         Workbench.Identifiers
+        Workbench.Layer
+        Workbench.Line
+        Workbench.Signing
+        Workbench.Pricing
         Workbench.Sov.Fields
         Workbench.Sov.Types
         Workbench.Sov.Tiv
@@ -78,7 +82,8 @@ library
         containers,
         filepath,
         scientific,
-        text
+        text,
+        time
 
     -- Directories containing source files.
     hs-source-dirs:   src
@@ -119,7 +124,13 @@ test-suite broker-workbench-hs-test
 
     -- Modules included in this executable, other than Main.
     other-modules:
+        TestHelpers
         MoneySpec
+        LayerSpec
+        LineSpec
+        SigningSpec
+        PricingSpec
+        PlacementGoldenSpec
         CurrencySpec
         IdentifiersSpec
         Sov.TivSpec
@@ -145,4 +156,5 @@ test-suite broker-workbench-hs-test
         filepath,
         hspec,
         scientific,
-        text
+        text,
+        time

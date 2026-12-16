@@ -23,6 +23,8 @@ module Workbench.Money
   , absoluteMoney
   , moneyTimesPercent
   , roundToCents
+  , roundPercentToFourPlaces
+  , sumPercent
   , isWithinTolerance
     -- * Percentages
   , mkPercent
@@ -89,6 +91,18 @@ moneyTimesPercent (Money amount) (Percent points) =
 roundToCents :: Money -> Money
 roundToCents (Money amount) =
   Money (scientific (roundHalfAwayFromZero (toRational amount * 100)) (-2))
+
+-- | The one rounding rule for shares and rates: four decimal places of a
+-- percent point (so 26.66666... becomes 26.6667), halves away from zero.
+-- Written, signed and order shares and rates on line all round this way.
+roundPercentToFourPlaces :: Rational -> Percent
+roundPercentToFourPlaces points =
+  Percent (scientific (roundHalfAwayFromZero (points * 10000)) (-4))
+
+-- | Add up shares. The result can exceed 100: written lines on a layer are
+-- often over-placed (for example 105%), and that is normal, not an error.
+sumPercent :: [Percent] -> Percent
+sumPercent shares = Percent (sum (map percentPoints shares))
 
 -- | Round an exact fraction to a whole number, halves away from zero.
 roundHalfAwayFromZero :: Rational -> Integer
