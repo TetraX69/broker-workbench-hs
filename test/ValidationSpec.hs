@@ -4,6 +4,7 @@
 module ValidationSpec (spec) where
 
 import qualified Data.Text as T
+import Data.Time (fromGregorian)
 import Test.Hspec
 import Workbench.Deductible
 import Workbench.Currency (Currency (..))
@@ -17,6 +18,7 @@ import Workbench.Permissions
 import Workbench.PostBind
 import Workbench.Pricing
 import Workbench.QuoteTotal
+import Workbench.ClaimRecovery
 import Workbench.Signing
 import Workbench.Tax
 import Workbench.Sov.Import (ImportError (..))
@@ -193,3 +195,27 @@ spec = do
 
     it "treats a quote refusal as blocking" $ do
       isBlocking (QuoteProblem QuoteHasNoMrcs) `shouldBe` True
+
+  describe "claim refusals" $ do
+    it "explains every kind of claim refusal in plain words" $ do
+      let day = fromGregorian 2026 6 15
+      let texts =
+            map
+              explain
+              [ ClaimProblem (LayerHasNoSignedLines (Money 0) (Money 1000))
+              , ClaimProblem (PolicyPeriodBackwards day day)
+              , ClaimProblem (DateOfLossOutsidePolicyPeriod day day day)
+              , ClaimProblem (DeductibleRuleForOtherPeril PerilFlood PerilEarthquake)
+              , ClaimProblem (LayerInOtherCurrency USD (Money 0) (Money 1000))
+              , ClaimProblem (TowerLayersOverlap (Money 0) (Money 1000) (Money 0))
+              , ClaimProblem (ClaimDeductibleProblem LocationNameMissing)
+              , ClaimProblem (ClaimPerilProblem (LossCannotBeNegative (Money (-1))))
+              ]
+      all (not . T.null) texts `shouldBe` True
+
+    it "says an overlapping tower would pay the loss twice" $ do
+      explain (ClaimProblem (TowerLayersOverlap (Money 0) (Money 1000) (Money 0)))
+        `shouldSatisfy` T.isInfixOf "paid twice"
+
+    it "treats a claim refusal as blocking" $ do
+      isBlocking (ClaimProblem (PolicyPeriodBackwards (fromGregorian 2026 1 1) (fromGregorian 2025 1 1))) `shouldBe` True

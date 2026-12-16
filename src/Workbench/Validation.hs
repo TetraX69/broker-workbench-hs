@@ -40,6 +40,7 @@ import Workbench.Peril
 import Workbench.Permissions
 import Workbench.PostBind
 import Workbench.QuoteTotal
+import Workbench.ClaimRecovery
 import Workbench.Pricing
 import Workbench.Sanctions
 import Workbench.Signing
@@ -69,6 +70,7 @@ data ValidationError
   | DeductibleProblem DeductibleError
   | TaxProblem TaxError
   | QuoteProblem QuoteError
+  | ClaimProblem ClaimError
   deriving (Eq, Show)
 
 -- | How serious a finding is. Notes are amber ('SeverityWarning');
@@ -137,6 +139,7 @@ explain problem =
     DeductibleProblem err -> explainDeductible err
     TaxProblem err -> explainTax err
     QuoteProblem err -> explainQuote err
+    ClaimProblem err -> explainClaim err
 
 explainMoney :: MoneyError -> Text
 explainMoney err =
@@ -373,3 +376,28 @@ explainQuote err =
     QuoteFeeCannotBeNegative name amount ->
       "The fee " <> name <> " cannot be negative, but it is " <> renderMoney amount <> "."
     QuoteTaxProblem inner -> explainTax inner
+
+explainClaim :: ClaimError -> Text
+explainClaim err =
+  case err of
+    LayerHasNoSignedLines attachment limit ->
+      "The layer " <> renderMoney limit <> " xs " <> renderMoney attachment
+        <> " has no signed lines, so nobody is there to pay a claim on it."
+    PolicyPeriodBackwards inception expiry ->
+      "The policy period ends (" <> T.pack (show expiry) <> ") before it starts (" <> T.pack (show inception) <> ")."
+    DateOfLossOutsidePolicyPeriod lossDay inception expiry ->
+      "The date of loss " <> T.pack (show lossDay) <> " is outside the policy period "
+        <> T.pack (show inception) <> " to " <> T.pack (show expiry) <> "."
+    DeductibleRuleForOtherPeril claimPeril rulePeril ->
+      "The claim is for " <> perilLabel claimPeril <> ", but the deductible rule given is for "
+        <> perilLabel rulePeril <> "."
+    LayerInOtherCurrency account attachment limit ->
+      "The layer " <> renderMoney limit <> " xs " <> renderMoney attachment
+        <> " is not in the account currency (" <> currencyCode account
+        <> "). A claim is worked in one currency, and nothing is converted."
+    TowerLayersOverlap lowerAttachment lowerTop upperAttachment ->
+      "Two layers cover the same slice: the layer from " <> renderMoney lowerAttachment <> " to "
+        <> renderMoney lowerTop <> " overlaps a layer attaching at " <> renderMoney upperAttachment
+        <> ". The loss would be paid twice, so the tower is refused."
+    ClaimDeductibleProblem inner -> explainDeductible inner
+    ClaimPerilProblem inner -> explainPeril inner

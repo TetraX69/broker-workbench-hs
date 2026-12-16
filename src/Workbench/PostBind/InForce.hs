@@ -54,7 +54,6 @@ module Workbench.PostBind.InForce
 
 import Data.List (sortOn)
 import Data.Maybe (fromMaybe)
-import Data.Scientific (scientific)
 import Data.Text (Text)
 import Data.Time (Day)
 import Workbench.Currency
@@ -336,54 +335,6 @@ endorsementPremiumSplit bound changes change endorsement =
         AdditionalPremium typed -> typed
         ReturnPremium typed -> typed
         _ -> zeroMoney
-
--- | Split an amount across weights, to the cent, exactly. Each part is
--- rounded half up; whatever is left over (or over-allocated) goes to the
--- largest weight, the earliest on a tie.
-splitMoney :: forall a. Money -> [(a, Percent)] -> [(a, Money)]
-splitMoney amount weighted =
-  if null weighted || totalWeight <= 0
-    then [(item, zeroMoney) | (item, _) <- weighted]
-    else zip items (map centsToMoney finalCents)
-  where
-    items :: [a]
-    items = map fst weighted
-
-    weights :: [Rational]
-    weights = [toRational (percentPoints weight) | (_, weight) <- weighted]
-
-    totalWeight :: Rational
-    totalWeight = sum weights
-
-    totalCents :: Integer
-    totalCents = truncate (toRational (moneyAmount (roundToCents amount)) * 100)
-
-    roundedCents :: [Integer]
-    roundedCents = [floor (fromInteger totalCents * weight / totalWeight + 1 / 2) | weight <- weights]
-
-    leftover :: Integer
-    leftover = totalCents - sum roundedCents
-
-    biggest :: Int
-    biggest = indexOfLargest weights
-
-    finalCents :: [Integer]
-    finalCents = [if index == biggest then cents + leftover else cents | (index, cents) <- zip [0 ..] roundedCents]
-
-    centsToMoney :: Integer -> Money
-    centsToMoney cents = Money (scientific cents (-2))
-
--- | The position of the largest value; the earliest wins a tie.
-indexOfLargest :: [Rational] -> Int
-indexOfLargest values = snd (foldl pick (head' values, 0) (zip [0 ..] values))
-  where
-    head' :: [Rational] -> Rational
-    head' (first : _) = first
-    head' [] = 0
-
-    pick :: (Rational, Int) -> (Int, Rational) -> (Rational, Int)
-    pick (bestValue, bestIndex) (index, value) =
-      if value > bestValue then (value, index) else (bestValue, bestIndex)
 
 -- ---------------------------------------------------------------------------
 -- The whole period
