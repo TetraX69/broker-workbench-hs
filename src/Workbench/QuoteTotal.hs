@@ -7,7 +7,7 @@
 -- they are different things with different bases:
 --
 -- > Gross placed premium        what the carriers' lines add up to (Workbench.Pricing)
--- > + Broker / policy fees      each one marked taxable or not
+-- > + Fees                      each one marked taxable or not, and by who it is payable to
 -- > + Surplus lines taxes and   itemised, worked on the premium and the taxable fees,
 -- >   stamping fees             never folded into premium (Workbench.Tax)
 -- > + Broker fee                only on a Fee account: the fee charged in place of brokerage
@@ -15,11 +15,17 @@
 --
 -- and where that money goes:
 --
--- > Net payable to markets      gross placed premium less the brokerage the markets keep back
+-- > Net payable to markets      gross placed premium less the brokerage kept back,
+-- >                             plus fees payable to carriers
+-- > Payable to the MGA          fees payable to the MGA
 -- > Taxes and stamping fees     remitted to the state of filing
--- > Fees                        retained by the broker
+-- > Fees retained by the broker fees payable to the broker
 -- > Broker earnings             brokerage, capped brokerage, or the fee
--- > Net + taxes + fees + earnings  =  Gross total payable   (always)
+-- > Sum of the five  =  Gross total payable   (always)
+--
+-- A fee is payable to the broker, to a carrier or to an MGA ('FeePayee').
+-- A carrier or MGA policy or inspection fee goes to them. It never counts as
+-- the broker's earnings.
 --
 -- How the broker is paid ('Remuneration'):
 --
@@ -28,7 +34,10 @@
 -- * __Capped brokerage__: the same, but the broker keeps back no more than
 --   the cap. The excess stays with the markets as part of their net.
 -- * __Fee__: the markets are paid the whole premium, and the insured pays
---   the fee on top. The fee is not taxable here.
+--   the fee on top. Whether that fee is part of the tax base is an explicit
+--   flag on the quote ('quoteInputBrokerFeeTaxable'), true unless set
+--   otherwise, because most states include broker fees in the surplus lines
+--   tax base.
 --
 -- Commission is worked on the premium before taxes and fees, exactly as
 -- "Workbench.Pricing" does. This module adds no new rule to it.
@@ -39,13 +48,17 @@
 module Workbench.QuoteTotal
   ( -- * What goes in
     QuoteMrc (..)
+  , FeePayee (..)
+  , feePayeeLabel
   , QuoteFee
   , quoteFeeName
   , quoteFeeAmount
   , quoteFeeTaxable
+  , quoteFeePayee
   , mkQuoteFee
   , TaxTreatment (..)
   , QuoteInput (..)
+  , mkQuoteInput
     -- * What comes out
   , MarketShare (..)
   , QuoteSummary (..)
@@ -72,12 +85,28 @@ data QuoteMrc = QuoteMrc
   }
   deriving (Eq, Show)
 
--- | A broker or policy fee charged to the insured. It is retained by the
--- broker. Built only with 'mkQuoteFee'.
+-- | Who a fee is payable to.
+data FeePayee
+  = PayeeBroker
+  | PayeeCarrier
+  | PayeeMga
+  deriving (Eq, Show)
+
+-- | The word used on an invoice.
+feePayeeLabel :: FeePayee -> Text
+feePayeeLabel payee =
+  case payee of
+    PayeeBroker -> "Broker"
+    PayeeCarrier -> "Carrier"
+    PayeeMga -> "MGA"
+
+-- | A policy, inspection or broker fee charged to the insured. Built only
+-- with 'mkQuoteFee'.
 data QuoteFee = QuoteFee
   { quoteFeeStoredName :: Text
   , quoteFeeStoredAmount :: Money
   , quoteFeeStoredTaxable :: Bool
+  , quoteFeeStoredPayee :: FeePayee
   }
   deriving (Eq, Show)
 
@@ -93,12 +122,17 @@ quoteFeeAmount = quoteFeeStoredAmount
 quoteFeeTaxable :: QuoteFee -> Bool
 quoteFeeTaxable = quoteFeeStoredTaxable
 
--- | Build a fee. It needs a name and an amount that is not negative.
-mkQuoteFee :: Text -> Money -> Bool -> Either QuoteError QuoteFee
-mkQuoteFee name amount taxable
+-- | Who the fee is payable to.
+quoteFeePayee :: QuoteFee -> FeePayee
+quoteFeePayee = quoteFeeStoredPayee
+
+-- | Build a fee: name, amount, whether it is in the tax base, and who it is
+-- payable to. It needs a name and an amount that is not negative.
+mkQuoteFee :: Text -> Money -> Bool -> FeePayee -> Either QuoteError QuoteFee
+mkQuoteFee name amount taxable payee
   | T.null (T.strip name) = Left QuoteFeeNameMissing
   | amount < zeroMoney = Left (QuoteFeeCannotBeNegative name amount)
-  | otherwise = Right (QuoteFee (T.strip name) (roundToCents amount) taxable)
+  | otherwise = Right (QuoteFee (T.strip name) (roundToCents amount) taxable payee)
 
 -- | Whether surplus lines tax applies.
 data TaxTreatment
@@ -113,7 +147,15 @@ data QuoteInput = QuoteInput
   , quoteInputFees :: [QuoteFee]
   , quoteInputRemuneration :: Remuneration
   , quoteInputTaxTreatment :: TaxTreatment
+  , quoteInputBrokerFeeTaxable :: Bool
+  -- ^ Only used on a Fee account: is the broker fee in the tax base?
   }
+
+-- | A quote input with the broker fee taxable, which is the usual position
+-- for US surplus lines. Set 'quoteInputBrokerFeeTaxable' to 'False' on the
+-- result for a state that does not tax it.
+mkQuoteInput :: [QuoteMrc] -> [QuoteFee] -> Remuneration -> TaxTreatment -> QuoteInput
+mkQuoteInput mrcs fees remuneration treatment = QuoteInput mrcs fees remuneration treatment True
 
 -- | What one market is due, over every MRC it has a line on.
 data MarketShare = MarketShare
@@ -133,7 +175,12 @@ data QuoteSummary = QuoteSummary
   , quoteGrossPlacedPremium :: Money
   , quoteFees :: [QuoteFee]
   , quoteTotalFees :: Money
+  -- ^ Every fee line, whoever it is payable to.
+  , quoteFeesToBroker :: Money
+  , quoteFeesToCarriers :: Money
+  , quoteFeesToMga :: Money
   , quoteTaxableFees :: Money
+  -- ^ The fees in the tax base: taxable fee lines, and the broker fee on a Fee account if it is taxable.
   , quoteTaxStatement :: Maybe TaxStatement
   -- ^ Itemised taxes and stamping fees. 'Nothing' when no surplus lines tax applies.
   , quoteTotalTaxes :: Money
@@ -145,7 +192,12 @@ data QuoteSummary = QuoteSummary
   -- ^ Brokerage on the placement, before any cap or fee rule.
   , quoteBrokerEarnings :: Money
   -- ^ Brokerage, capped brokerage, or the fee, as the account is paid.
+  , quoteNetPremiumToMarkets :: Money
+  -- ^ Gross placed premium less the brokerage kept back.
   , quoteNetPayableToMarkets :: Money
+  -- ^ The net premium plus any fees payable to carriers.
+  , quoteNetPayableToMga :: Money
+  -- ^ Fees payable to the MGA.
   , quoteMarketShares :: [MarketShare]
   }
   deriving (Eq, Show)
@@ -163,11 +215,14 @@ buildQuote input = do
       brokerage = totalBrokerage placements
       fees = quoteInputFees input
       totalFees = sumMoney (map quoteFeeAmount fees)
-      taxableFees = sumMoney [quoteFeeAmount fee | fee <- fees, quoteFeeTaxable fee]
+      feesTo payee = sumMoney [quoteFeeAmount fee | fee <- fees, quoteFeePayee fee == payee]
       remuneration = quoteInputRemuneration input
       brokerEarnings = earnings remuneration brokerage
       feeOnAccount = remunerationFeeCharged remuneration
+      brokerFeeInTaxBase = if quoteInputBrokerFeeTaxable input then feeOnAccount else zeroMoney
+      taxableFees = addMoney (sumMoney [quoteFeeAmount fee | fee <- fees, quoteFeeTaxable fee]) brokerFeeInTaxBase
       keptFromMarkets = subtractMoney brokerEarnings feeOnAccount
+      netPremium = subtractMoney grossPremium keptFromMarkets
   statement <- taxStatementFor (quoteInputTaxTreatment input) grossPremium taxableFees
   let totalTaxes = maybe zeroMoney taxStatementTotal statement
   Right
@@ -177,6 +232,9 @@ buildQuote input = do
       , quoteGrossPlacedPremium = grossPremium
       , quoteFees = fees
       , quoteTotalFees = totalFees
+      , quoteFeesToBroker = feesTo PayeeBroker
+      , quoteFeesToCarriers = feesTo PayeeCarrier
+      , quoteFeesToMga = feesTo PayeeMga
       , quoteTaxableFees = taxableFees
       , quoteTaxStatement = statement
       , quoteTotalTaxes = totalTaxes
@@ -184,7 +242,9 @@ buildQuote input = do
       , quoteGrossTotalPayable = sumMoney [grossPremium, totalFees, totalTaxes, feeOnAccount]
       , quoteBrokerage = brokerage
       , quoteBrokerEarnings = brokerEarnings
-      , quoteNetPayableToMarkets = subtractMoney grossPremium keptFromMarkets
+      , quoteNetPremiumToMarkets = netPremium
+      , quoteNetPayableToMarkets = addMoney netPremium (feesTo PayeeCarrier)
+      , quoteNetPayableToMga = feesTo PayeeMga
       , quoteMarketShares = marketSharesOf placements
       }
 
@@ -227,15 +287,17 @@ marketSharesOf placements =
       ]
 
 -- | Does the money add up? The gross total payable must equal the net to
--- markets plus taxes plus fees plus the broker's earnings. 'buildQuote'
+-- markets, plus what is payable to the MGA, plus taxes, plus the fees the
+-- broker retains, plus the broker's earnings. 'buildQuote'
 -- always gives 'True'; this is here so a test, or a screen, can check it.
 quoteReconciles :: QuoteSummary -> Bool
 quoteReconciles summary =
   quoteGrossTotalPayable summary
     == sumMoney
       [ quoteNetPayableToMarkets summary
+      , quoteNetPayableToMga summary
       , quoteTotalTaxes summary
-      , quoteTotalFees summary
+      , quoteFeesToBroker summary
       , quoteBrokerEarnings summary
       ]
 
