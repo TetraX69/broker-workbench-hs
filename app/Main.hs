@@ -1,8 +1,6 @@
+-- | The command-line entry point. It holds no business logic: all of that
+-- lives in the library under "Workbench".
 module Main (main) where
 
-import qualified MyLib (someFunc)
-
 main :: IO ()
-main = do
-  putStrLn "Hello, Haskell!"
-  MyLib.someFunc
+main = putStrLn "Broker Workbench engine: no command-line features yet."

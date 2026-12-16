@@ -55,7 +55,15 @@ library
     import:           warnings
 
     -- Modules exported by the library.
-    exposed-modules:  MyLib
+    exposed-modules:
+        Workbench
+        Workbench.Money
+        Workbench.Currency
+        Workbench.Identifiers
+        Workbench.Sov.Fields
+        Workbench.Sov.Types
+        Workbench.Sov.Tiv
+        Workbench.Sov.Import
 
     -- Modules included in this library but not exported.
     -- other-modules:
@@ -64,7 +72,13 @@ library
     -- other-extensions:
 
     -- Other library packages from which modules are imported.
-    build-depends:    base ^>=4.20.2.0
+    build-depends:
+        base ^>=4.20.2.0,
+        bytestring,
+        containers,
+        filepath,
+        scientific,
+        text
 
     -- Directories containing source files.
     hs-source-dirs:   src
@@ -104,10 +118,13 @@ test-suite broker-workbench-hs-test
     default-language: GHC2021
 
     -- Modules included in this executable, other than Main.
-    -- other-modules:
+    other-modules:
+        MoneySpec
+        CurrencySpec
+        IdentifiersSpec
+        Sov.TivSpec
+        Sov.ImportSpec
 
-    -- LANGUAGE extensions used by modules in this package.
-    -- other-extensions:
 
     -- The interface type and version of the test suite.
     type:             exitcode-stdio-1.0
@@ -121,4 +138,11 @@ test-suite broker-workbench-hs-test
     -- Test dependencies.
     build-depends:
         base ^>=4.20.2.0,
-        broker-workbench-hs
+        broker-workbench-hs,
+        bytestring,
+        containers,
+        directory,
+        filepath,
+        hspec,
+        scientific,
+        text

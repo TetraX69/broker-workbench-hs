@@ -1,0 +1,9 @@
+Statement of Values,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+Prepared for renewal. All values in USD.,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+Location ID,Location Name,Named Insured / Ownership Entity,Main Location Address,Location City,Location State,Location County,Location ZIP,Country Code,Latitude,Longitude,Currency Code,Occupancy Type,ISO Construction Type,Year Built,Total Sq Ft,# of Stories,% Sprinklered,Building Value,Improvements and Betterments,Outdoor Property,Contents,Machinery and Equipment,Stock,Rents / BI,Extra Expense,Total Insured Value,Wind/Hail Zone,Earthquake Zone,Flood Zone
+1,Memphis Transfer Station,Lowther Quay Recycling Inc,4246 Depot Lane,Memphis,TN,Shelby,38103,US,35.155921,-90.043024,USD,Waste Management / Recycling,Joisted Masonry,2000,86000,6,100,5538000,597000,186000,1292000,898000,560000,469000,106000,9646000,3,3,X
+2,Chicago Recycling Plant,Lowther Quay Recycling Inc,5326 Depot Lane,Chicago,IL,Cook,60601,US,41.891185,-87.604103,USD,Waste Management / Recycling,Modified Fire Resistive,2019,94700,4,100,6110000,588000,216000,1416000,1136000,556000,595000,97000,10714000,3,0,X
+3,Indianapolis Materials Recovery Facility,Lowther Quay Recycling Inc,3962 Enterprise Way,Indianapolis,IN,Marion,46204,US,39.792973,-86.175594,USD,Waste Management / Recycling,Modified Fire Resistive,1977,150700,5,80,7058000,580000,248000,1601000,974000,582000,559000,115000,11717000,3,1,X
+4,Columbus Recycling Plant,Lowther Quay Recycling Inc,852 Distribution Way,Columbus,OH,Franklin,43215,US,39.952969,-83.007294,USD,Waste Management / Recycling,Frame,2008,231800,5,0,7356000,509000,199000,1520000,940000,573000,511000,96000,11704000,3,0,VE
+5,Cleveland Office,Lowther Quay Recycling Inc,3299 Harbor Drive,Cleveland,OH,Cuyahoga,44114,US,41.490572,-81.665597,USD,Waste Management / Recycling,Modified Fire Resistive,1961,61700,1,0,5840000,414000,175000,1398000,931000,511000,413000,104000,9786000,3,0,AE
