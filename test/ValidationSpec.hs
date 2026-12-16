@@ -5,15 +5,18 @@ module ValidationSpec (spec) where
 
 import qualified Data.Text as T
 import Test.Hspec
+import Workbench.Deductible
 import Workbench.Gates
 import Workbench.Identifiers (EndorsementId (..), MrcId (..))
 import Workbench.Layer
 import Workbench.Line
 import Workbench.Money
+import Workbench.Peril
 import Workbench.Permissions
 import Workbench.PostBind
 import Workbench.Pricing
 import Workbench.Signing
+import Workbench.Tax
 import Workbench.Sov.Import (ImportError (..))
 import Workbench.Validation
 
@@ -123,3 +126,46 @@ spec = do
 
     it "treats a post-bind refusal as blocking" $ do
       isBlocking (postBind PeriodNotBound) `shouldBe` True
+
+  describe "peril, deductible and tax refusals" $ do
+    it "explains every kind of refusal in plain words" $ do
+      let texts =
+            map explain
+              [ PerilProblem (SublimitMustBePositive PerilFlood (Money 0))
+              , PerilProblem (ProgrammeLimitMustBePositive (Money 0))
+              , PerilProblem (SublimitAboveProgrammeLimit PerilFlood (Money 60) (Money 50))
+              , PerilProblem (DuplicateSublimit PerilFlood SublimitAnnualAggregate)
+              , PerilProblem (LossCannotBeNegative (Money (-1)))
+              , DeductibleProblem (FlatDeductibleCannotBeNegative (Money (-1)))
+              , DeductibleProblem (PercentageMustBeAboveNilUpTo100 (Percent 0))
+              , DeductibleProblem (MinimumCannotBeNegative (Money (-1)))
+              , DeductibleProblem (MaximumCannotBeNegative (Money (-1)))
+              , DeductibleProblem (MinimumAboveMaximum (Money 2) (Money 1))
+              , DeductibleProblem LocationNameMissing
+              , DeductibleProblem (ValueCannotBeNegative "A" (Money (-1)))
+              , DeductibleProblem (LossAmountCannotBeNegative "A" (Money (-1)))
+              , DeductibleProblem (DuplicateExposureLocation "A")
+              , DeductibleProblem (DuplicateLossLocation "A")
+              , DeductibleProblem (LossAtUnknownLocation "A")
+              , DeductibleProblem (DuplicateRuleForPeril PerilFlood)
+              , TaxProblem (StateCodeInvalid "Florida")
+              , TaxProblem (TaxRateOutOfRange "Levy" (Percent 101))
+              , TaxProblem TaxComponentNameMissing
+              , TaxProblem (TaxableFeesCannotBeNegative (Money (-1)))
+              ]
+      all (not . T.null) texts `shouldBe` True
+
+    it "tells the broker to add a state that is missing from the tax table" $ do
+      case mkStateCode "WA" of
+        Right washington ->
+          explain (TaxProblem (StateNotInTable washington)) `shouldSatisfy` T.isInfixOf "WA"
+        Left _ -> expectationFailure "WA is a valid state code"
+
+    it "says a sublimit is a cap inside the limit" $ do
+      explain (PerilProblem (SublimitAboveProgrammeLimit PerilFlood (Money 60) (Money 50)))
+        `shouldSatisfy` T.isInfixOf "never extra limit"
+
+    it "treats these refusals as blocking" $ do
+      isBlocking (PerilProblem (LossCannotBeNegative (Money (-1)))) `shouldBe` True
+      isBlocking (DeductibleProblem LocationNameMissing) `shouldBe` True
+      isBlocking (TaxProblem TaxComponentNameMissing) `shouldBe` True

@@ -14,6 +14,9 @@ module Workbench
   , module Workbench.Validation
   , module Workbench.PostBind
   , module Workbench.PostBind.InForce
+  , module Workbench.Peril
+  , module Workbench.Deductible
+  , module Workbench.Tax
   , module Workbench.Signing
   , module Workbench.Sov.Fields
   , module Workbench.Sov.Types
@@ -36,5 +39,8 @@ import Workbench.Gates
 import Workbench.Validation
 import Workbench.PostBind
 import Workbench.PostBind.InForce
+import Workbench.Peril
+import Workbench.Deductible
+import Workbench.Tax
 import Workbench.Signing
 import Workbench.Sov.Types

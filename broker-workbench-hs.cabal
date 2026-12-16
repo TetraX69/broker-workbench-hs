@@ -70,6 +70,9 @@ library
         Workbench.Validation
         Workbench.PostBind
         Workbench.PostBind.InForce
+        Workbench.Peril
+        Workbench.Deductible
+        Workbench.Tax
         Workbench.Sov.Fields
         Workbench.Sov.Types
         Workbench.Sov.Tiv
@@ -143,6 +146,9 @@ test-suite broker-workbench-hs-test
         ValidationSpec
         PostBindSupport
         PostBindSpec
+        PerilSpec
+        DeductibleSpec
+        TaxSpec
         InForceSpec
         CurrencySpec
         IdentifiersSpec

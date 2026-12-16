@@ -29,16 +29,19 @@ module Workbench.Validation
 
 import Data.Text (Text)
 import qualified Data.Text as T
+import Workbench.Deductible
 import Workbench.Gates
 import Workbench.Identifiers
 import Workbench.Layer
 import Workbench.Line
 import Workbench.Money
+import Workbench.Peril
 import Workbench.Permissions
 import Workbench.PostBind
 import Workbench.Pricing
 import Workbench.Sanctions
 import Workbench.Signing
+import Workbench.Tax
 import Workbench.Sov.Import (ImportError (..))
 import Workbench.Sov.Types (Severity (..), SovWarning (..))
 
@@ -60,6 +63,9 @@ data ValidationError
   | SanctionsProblem SanctionsError
   | GateProblem GateBlock
   | PostBindProblem PostBindError
+  | PerilProblem PerilError
+  | DeductibleProblem DeductibleError
+  | TaxProblem TaxError
   deriving (Eq, Show)
 
 -- | How serious a finding is. Notes are amber ('SeverityWarning');
@@ -124,6 +130,9 @@ explain problem =
     SanctionsProblem err -> explainSanctions err
     GateProblem block -> explainGate block
     PostBindProblem err -> explainPostBind err
+    PerilProblem err -> explainPeril err
+    DeductibleProblem err -> explainDeductible err
+    TaxProblem err -> explainTax err
 
 explainMoney :: MoneyError -> Text
 explainMoney err =
@@ -293,3 +302,58 @@ explainMissing item =
     NewExpiryNotLater _ -> "an expiry date after the one now in force"
     MissingCarrierChange -> "a line leaving, joining or changing share"
     MissingPremiumAdjustment -> "an additional or return premium"
+
+explainPeril :: PerilError -> Text
+explainPeril err =
+  case err of
+    SublimitMustBePositive peril amount ->
+      "A sublimit must be more than nil, but the " <> perilLabel peril <> " sublimit is " <> renderMoney amount <> ". To exclude a peril, leave it out."
+    ProgrammeLimitMustBePositive limit ->
+      "The programme limit must be more than nil, but it is " <> renderMoney limit <> "."
+    SublimitAboveProgrammeLimit peril amount limit ->
+      "The " <> perilLabel peril <> " sublimit of " <> renderMoney amount <> " is above the programme limit of "
+        <> renderMoney limit
+        <> ". A sublimit is a cap inside the limit, never extra limit on top of it."
+    DuplicateSublimit peril basis ->
+      "There are two " <> perilLabel peril <> " sublimits " <> sublimitBasisLabel basis <> ". Keep one."
+    LossCannotBeNegative amount ->
+      "A loss cannot be negative, but this one is " <> renderMoney amount <> "."
+
+explainDeductible :: DeductibleError -> Text
+explainDeductible err =
+  case err of
+    FlatDeductibleCannotBeNegative amount ->
+      "A flat deductible cannot be negative, but this one is " <> renderMoney amount <> "."
+    PercentageMustBeAboveNilUpTo100 percent ->
+      "A percentage deductible must be above nil and no more than 100%, but this one is " <> renderPercent percent <> "."
+    MinimumCannotBeNegative amount ->
+      "A minimum deductible cannot be negative, but this one is " <> renderMoney amount <> "."
+    MaximumCannotBeNegative amount ->
+      "A maximum deductible cannot be negative, but this one is " <> renderMoney amount <> "."
+    MinimumAboveMaximum floorAmount ceilingAmount ->
+      "The minimum deductible of " <> renderMoney floorAmount <> " is above the maximum of " <> renderMoney ceilingAmount <> "."
+    LocationNameMissing -> "A location needs a name or number."
+    ValueCannotBeNegative name amount ->
+      "Location " <> name <> " has a negative insured value of " <> renderMoney amount <> "."
+    LossAmountCannotBeNegative name amount ->
+      "Location " <> name <> " has a negative loss of " <> renderMoney amount <> "."
+    DuplicateExposureLocation name -> "Location " <> name <> " appears twice on the schedule."
+    DuplicateLossLocation name -> "Location " <> name <> " appears twice in the loss."
+    LossAtUnknownLocation name -> "The loss is at location " <> name <> ", which is not on the schedule."
+    DuplicateRuleForPeril peril -> "There are two deductible rules for " <> perilLabel peril <> ". Keep one."
+
+explainTax :: TaxError -> Text
+explainTax err =
+  case err of
+    StateCodeInvalid text -> "\"" <> text <> "\" is not a two-letter state code."
+    StateNotInTable state ->
+      "There is no surplus lines tax schedule for " <> stateCodeText state <> ". Add the state to the tax table before pricing this placement."
+    TaxRateOutOfRange name rate ->
+      "The rate for " <> name <> " must be between 0 and 100%, but it is " <> renderPercent rate <> "."
+    TaxComponentNameMissing -> "Each tax or fee line needs a name."
+    NoTaxComponents state -> "The schedule for " <> stateCodeText state <> " has no tax or fee lines."
+    DuplicateTaxComponent state name ->
+      "The schedule for " <> stateCodeText state <> " has two lines called " <> name <> "."
+    DuplicateStateRule state -> "The tax table has two schedules for " <> stateCodeText state <> "."
+    TaxableFeesCannotBeNegative amount ->
+      "Taxable fees cannot be negative, but they are " <> renderMoney amount <> "."
