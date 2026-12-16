@@ -154,6 +154,7 @@ test-suite broker-workbench-hs-test
         QuoteTotalSpec
         ClaimRecoverySpec
         MultiPerilSpec
+        ChangeAfterFinalSpec
         InForceSpec
         CurrencySpec
         IdentifiersSpec

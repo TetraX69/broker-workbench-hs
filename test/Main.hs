@@ -22,6 +22,7 @@ import qualified PostBindSpec
 import qualified QuoteTotalSpec
 import qualified ClaimRecoverySpec
 import qualified MultiPerilSpec
+import qualified ChangeAfterFinalSpec
 import qualified TaxSpec
 import qualified ValidationSpec
 
@@ -50,3 +51,4 @@ main = do
     QuoteTotalSpec.spec
     ClaimRecoverySpec.spec
     MultiPerilSpec.spec
+    ChangeAfterFinalSpec.spec

@@ -196,6 +196,25 @@ spec = do
     it "treats a quote refusal as blocking" $ do
       isBlocking (QuoteProblem QuoteHasNoMrcs) `shouldBe` True
 
+  describe "change after Final refusals" $ do
+    it "explains every kind of refusal in plain words" $ do
+      let texts =
+            map
+              (explain . GateProblem)
+              [ ChangeNeedsReason
+              , MrcBoundUseEndorsement (MrcId "M01")
+              , NothingToChange
+              , NoSuchLineOn (MrcId "M01") 4
+              , LineChangeRefused 0 (WrittenBelowSigned (Percent 50) (Percent 60))
+              ]
+      all (not . T.null) texts `shouldBe` True
+
+    it "points a Bound MRC to an endorsement" $ do
+      explain (GateProblem (MrcBoundUseEndorsement (MrcId "M01"))) `shouldSatisfy` T.isInfixOf "endorsement"
+
+    it "numbers lines from 1 for the user" $ do
+      explain (GateProblem (NoSuchLineOn (MrcId "M01") 4)) `shouldSatisfy` T.isInfixOf "line 5"
+
   describe "claim refusals" $ do
     it "explains every kind of claim refusal in plain words" $ do
       let day = fromGregorian 2026 6 15

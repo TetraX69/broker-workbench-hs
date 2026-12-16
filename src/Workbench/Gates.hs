@@ -23,6 +23,11 @@
 --    holds too: the reviewer cannot afterwards send an MRC.
 -- 4. __Bound confirmation.__ Per MRC, only once the grid is Final and the
 --    peer review is given, and not while sanctions block.
+-- 5. __A change after Final__ (spec 5.9). The only way to edit, add or
+--    replace a line on a Final grid. It needs "Mark a grid Final" and a
+--    reason, makes no endorsement and no premium, withdraws nothing, and
+--    needs no new peer review. An MRC that already has a Bound confirmation
+--    is changed by an endorsement instead (spec 16.7, point 5).
 --
 -- Haskell view: every gate returns @Either GateBlock ...@. A 'GateBlock'
 -- says exactly why the door is shut, so the screen can show the reason.
@@ -55,12 +60,24 @@ module Workbench.Gates
   , bindingStatus
   , boundConfirmationCount
   , stageAfterBinding
+    -- * A change after Final
+  , LineEdit (..)
+  , LineChange (..)
+  , ChangeCondition (..)
+  , ChangeContext (..)
+  , ChangedAfterFinal (..)
+  , ChangeEntry (..)
+  , LineChangeRecord (..)
+  , ChangedMrc (..)
+  , changeWarning
+  , changeLinesAfterFinal
     -- * Why a gate is shut
   , GateBlock (..)
   , requirePermission
   ) where
 
 import Data.Text (Text)
+import qualified Data.Text as T
 import Data.Time (Day)
 import Workbench.Identifiers
 import Workbench.Layer
@@ -97,6 +114,13 @@ data GateBlock
   | MrcSenderIsTheReviewer
   | PeerReviewMissing
   | NothingSignedOn MrcId
+  | ChangeNeedsReason
+  | MrcBoundUseEndorsement MrcId
+  -- ^ The MRC has a Bound confirmation, so a line change is an endorsement.
+  | NothingToChange
+  | NoSuchLineOn MrcId Int
+  | LineChangeRefused Int LineError
+  -- ^ The line (its position on the MRC) and why the change was refused.
   deriving (Eq, Show)
 
 -- | Check that a user holds an action. Inactive users hold nothing.
@@ -443,3 +467,201 @@ stageAfterBinding status stage =
         AllBound -> Bound
         _ -> FirmOrder
     else stage
+
+-- ---------------------------------------------------------------------------
+-- A change after Final (spec 5.9)
+
+-- | One edit to a line.
+data LineEdit
+  = EditWritten Percent
+  | EditSigned Percent
+  -- ^ A signed share typed by hand.
+  | EditFirmness Firmness
+  | EditValidUntil (Maybe Day)
+  deriving (Eq, Show)
+
+-- | One change in an edit session on an MRC. A line is named by its position
+-- on the MRC, counting from 0.
+data LineChange
+  = EditLine Int LineEdit
+  | AddLine Line
+  -- ^ A new line, built and signed as the broker wants it.
+  | ReplaceLine Int Line
+  -- ^ The line at this position leaves (it becomes Replaced) and the new
+  -- carrier's line is added.
+  deriving (Eq, Show)
+
+-- | What the warning dialog tells the user before the save.
+data ChangeCondition
+  = GridMarkedFinal
+  | InceptionInPast Day
+  deriving (Eq, Show)
+
+-- | The placement as the change sees it.
+data ChangeContext = ChangeContext
+  { changeContextToday :: Day
+  , changeContextInception :: Day
+  , changeContextGridFinal :: Bool
+  , changeContextMrc :: GridMrc
+  , changeContextBound :: Maybe BoundConfirmation
+  -- ^ The MRC's Bound confirmation, if it has one.
+  }
+
+-- | The flag the MRC carries after the change: "Changed after Final", with
+-- who, when and why. It stays until the user clears it.
+data ChangedAfterFinal = ChangedAfterFinal
+  { changedFlagBy :: UserId
+  , changedFlagOn :: Day
+  , changedFlagReason :: Text
+  }
+  deriving (Eq, Show)
+
+-- | What happened to each line in the session.
+data ChangeEntry
+  = LineEdited Int
+  | LineAdded Int
+  -- ^ The position of the new line.
+  | LineReplaced Int Int Day
+  -- ^ The position of the line that left, the position of the new line, and
+  -- the date the line was replaced.
+  deriving (Eq, Show)
+
+-- | The log row for one edit session: the `line_change_after_final` record.
+data LineChangeRecord = LineChangeRecord
+  { lineChangeMrc :: MrcId
+  , lineChangeBy :: UserId
+  , lineChangeOn :: Day
+  , lineChangeReason :: Text
+  , lineChangeConditions :: [ChangeCondition]
+  , lineChangeEntries :: [ChangeEntry]
+  }
+  deriving (Eq, Show)
+
+-- | The MRC after the change.
+data ChangedMrc = ChangedMrc
+  { changedMrcLines :: [Line]
+  -- ^ Replaced lines stay, marked Replaced; new lines come at the end.
+  , changedMrcFlag :: ChangedAfterFinal
+  , changedMrcRecord :: LineChangeRecord
+  , changedMrcOrderCheck :: Maybe OrderCheck
+  -- ^ The signing check again (nothing when the MRC has no order). When it
+  -- is not 'SignedToOrder' the Signing panel tells the user, and the flag
+  -- stays until they put it right.
+  }
+  deriving (Eq, Show)
+
+-- | What the warning dialog lists before the save: the grid is Final, and
+-- inception is in the past, when they apply.
+changeWarning :: ChangeContext -> [ChangeCondition]
+changeWarning context =
+  [GridMarkedFinal | changeContextGridFinal context]
+    ++ [InceptionInPast (changeContextInception context) | changeContextInception context < changeContextToday context]
+
+-- | Change the lines of one MRC on a Final grid, in one edit session with
+-- one reason. Needs "Mark a grid Final". Refused when the grid is not Final
+-- (edit the line normally), when the MRC has a Bound confirmation (raise a
+-- Carrier or share endorsement), when no reason is given, or when a change
+-- breaks a line rule (a signed share above the written share, a written
+-- share below the signed share, a line that is no longer active).
+--
+-- It makes no endorsement and no premium, withdraws neither the Final mark
+-- nor any Bound confirmation, and needs no new peer review.
+changeLinesAfterFinal ::
+  PermissionGrid ->
+  User ->
+  ChangeContext ->
+  Text ->
+  [LineChange] ->
+  Either GateBlock ChangedMrc
+changeLinesAfterFinal grid user context reason changes = do
+  requirePermission grid user MarkGridFinal
+  if not (changeContextGridFinal context)
+    then Left GridNotFinal
+    else Right ()
+  case changeContextBound context of
+    Just _ -> Left (MrcBoundUseEndorsement mrcId)
+    Nothing -> Right ()
+  if T.null (T.strip reason)
+    then Left ChangeNeedsReason
+    else Right ()
+  if null changes
+    then Left NothingToChange
+    else Right ()
+  (newLines, entries) <- applyChanges today mrcId changes (gridMrcLines mrc) []
+  pure
+    ChangedMrc
+      { changedMrcLines = newLines
+      , changedMrcFlag =
+          ChangedAfterFinal {changedFlagBy = userId user, changedFlagOn = today, changedFlagReason = T.strip reason}
+      , changedMrcRecord =
+          LineChangeRecord
+            { lineChangeMrc = mrcId
+            , lineChangeBy = userId user
+            , lineChangeOn = today
+            , lineChangeReason = T.strip reason
+            , lineChangeConditions = changeWarning context
+            , lineChangeEntries = entries
+            }
+      , changedMrcOrderCheck =
+          case gridMrcOrder mrc of
+            Just order -> Just (checkSignedToOrder today order newLines)
+            Nothing -> Nothing
+      }
+  where
+    mrc :: GridMrc
+    mrc = changeContextMrc context
+
+    mrcId :: MrcId
+    mrcId = gridMrcId mrc
+
+    today :: Day
+    today = changeContextToday context
+
+-- | Apply the changes of the session one after another.
+applyChanges :: Day -> MrcId -> [LineChange] -> [Line] -> [ChangeEntry] -> Either GateBlock ([Line], [ChangeEntry])
+applyChanges _ _ [] marketLines entries = Right (marketLines, reverse entries)
+applyChanges today mrcId (change : rest) marketLines entries =
+  case change of
+    EditLine position edit -> do
+      line <- lineAt mrcId position marketLines
+      edited <- refuseWith position (applyEdit today edit line)
+      applyChanges today mrcId rest (replaceAt position edited marketLines) (LineEdited position : entries)
+    AddLine newLine -> do
+      let newPosition = length marketLines
+      applyChanges today mrcId rest (marketLines ++ [newLine]) (LineAdded newPosition : entries)
+    ReplaceLine position newLine -> do
+      oldLine <- lineAt mrcId position marketLines
+      if isActiveLine oldLine
+        then Right ()
+        else Left (LineChangeRefused position (LineIsNotActive (lineStatus oldLine)))
+      let newPosition = length marketLines
+      let withReplaced = replaceAt position (markReplaced oldLine) marketLines
+      applyChanges today mrcId rest (withReplaced ++ [newLine]) (LineReplaced position newPosition today : entries)
+
+-- | The line at a position on the MRC.
+lineAt :: MrcId -> Int -> [Line] -> Either GateBlock Line
+lineAt mrcId position marketLines =
+  if position < 0 || position >= length marketLines
+    then Left (NoSuchLineOn mrcId position)
+    else Right (marketLines !! position)
+
+-- | Put a line back at its position.
+replaceAt :: Int -> Line -> [Line] -> [Line]
+replaceAt position newLine marketLines =
+  [if index == position then newLine else line | (index, line) <- zip [0 ..] marketLines]
+
+-- | One edit, using the same rules as an edit before Final.
+applyEdit :: Day -> LineEdit -> Line -> Either LineError Line
+applyEdit today edit line =
+  case edit of
+    EditWritten share -> setWritten share line
+    EditSigned share -> signByHand today share line
+    EditFirmness firmness -> setFirmness firmness line
+    EditValidUntil validUntil -> Right (setValidUntil validUntil line)
+
+-- | Name the line in a refusal.
+refuseWith :: Int -> Either LineError a -> Either GateBlock a
+refuseWith position result =
+  case result of
+    Right value -> Right value
+    Left problem -> Left (LineChangeRefused position problem)

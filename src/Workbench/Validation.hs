@@ -261,6 +261,14 @@ explainGate block =
       "You gave the peer review on this placement, so you cannot send one of its MRCs for creation."
     PeerReviewMissing -> "The placement needs its peer review before an MRC can be confirmed bound."
     NothingSignedOn mrc -> mrcText mrc <> " has nothing signed (an indication, perhaps), so it cannot be bound."
+    ChangeNeedsReason -> "A change to a line after Final needs a reason. It is written to the log with the change."
+    MrcBoundUseEndorsement mrc ->
+      mrcText mrc <> " has a Bound confirmation, so a line cannot be changed here. Raise a Carrier or share endorsement instead."
+    NothingToChange -> "There is no change to save."
+    NoSuchLineOn mrc position ->
+      mrcText mrc <> " has no line " <> T.pack (show (position + 1)) <> "."
+    LineChangeRefused position problem ->
+      "Line " <> T.pack (show (position + 1)) <> ": " <> explainLine problem
 
 mrcText :: MrcId -> Text
 mrcText = mrcIdText

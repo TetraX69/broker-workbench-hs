@@ -39,6 +39,7 @@ module Workbench.Line
   , signByHand
   , clearSigned
   , markNotTakenUp
+  , markReplaced
   , setFirmness
   , setValidUntil
   , noSignReason
@@ -231,6 +232,17 @@ markNotTakenUp line =
     { lineStoredSigned = Percent 0
     , lineStoredSignedByHand = False
     , lineStoredStatus = StatusNotTakenUp
+    }
+
+-- | A carrier replaced after Final (spec 5.9). The line stays on record as
+-- Replaced; it carries no share and is never on the Mudmap. The caller
+-- records the date of the replacement on the change record.
+markReplaced :: Line -> Line
+markReplaced line =
+  line
+    { lineStoredSigned = Percent 0
+    , lineStoredSignedByHand = False
+    , lineStoredStatus = StatusReplaced
     }
 
 -- | Mark a quote firm or an indication. A line that already has a signed
