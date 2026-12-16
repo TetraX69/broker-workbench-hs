@@ -8,6 +8,7 @@ module Workbench
   , module Workbench.Layer
   , module Workbench.Line
   , module Workbench.Pricing
+  , module Workbench.Pricing.Renewal
   , module Workbench.Permissions
   , module Workbench.Sanctions
   , module Workbench.Gates
@@ -35,6 +36,7 @@ import Workbench.Sov.Fields
 import Workbench.Sov.Import
 import Workbench.Sov.Tiv
 import Workbench.Pricing
+import Workbench.Pricing.Renewal
 import Workbench.Permissions
 import Workbench.Sanctions
 import Workbench.Gates

@@ -17,6 +17,7 @@ import Workbench.Peril
 import Workbench.Permissions
 import Workbench.PostBind
 import Workbench.Pricing
+import Workbench.Pricing.Renewal
 import Workbench.QuoteTotal
 import Workbench.ClaimRecovery
 import Workbench.Signing
@@ -214,6 +215,25 @@ spec = do
 
     it "numbers lines from 1 for the user" $ do
       explain (GateProblem (NoSuchLineOn (MrcId "M01") 4)) `shouldSatisfy` T.isInfixOf "line 5"
+
+  describe "renewal refusals" $ do
+    it "explains every kind of renewal refusal in plain words" $ do
+      let texts =
+            map
+              explain
+              [ RenewalProblem (ExpiringTivNotPositive (Money 0))
+              , RenewalProblem (RenewalTivNotPositive (Money 0))
+              , RenewalProblem (ExpiringPremiumNotPositive (Money 0))
+              , RenewalProblem (RenewalPremiumNegative (Money (-1)))
+              , RenewalProblem (RenewalCurrencyMismatch USD CAD)
+              , RenewalProblem (TargetChangeBelowMinus100 (Percent (-120)))
+              , RenewalProblem FlatRatePremiumIsNil
+              ]
+      all (not . T.null) texts `shouldBe` True
+    it "names both currencies on a mismatch" $ do
+      let text = explain (RenewalProblem (RenewalCurrencyMismatch USD CAD))
+      text `shouldSatisfy` T.isInfixOf "USD"
+      text `shouldSatisfy` T.isInfixOf "CAD"
 
   describe "claim refusals" $ do
     it "explains every kind of claim refusal in plain words" $ do

@@ -23,6 +23,7 @@ module Workbench.Money
   , absoluteMoney
   , moneyTimesPercent
   , roundToCents
+  , roundRationalToCents
   , roundPercentToFourPlaces
   , sumPercent
   , splitMoney
@@ -92,6 +93,12 @@ moneyTimesPercent (Money amount) (Percent points) =
 roundToCents :: Money -> Money
 roundToCents (Money amount) =
   Money (scientific (roundHalfAwayFromZero (toRational amount * 100)) (-2))
+
+-- | The same rounding rule, for an exact fraction that may not be a finite
+-- decimal (for example one third of a premium). The result is in cents.
+roundRationalToCents :: Rational -> Money
+roundRationalToCents fraction =
+  Money (scientific (roundHalfAwayFromZero (fraction * 100)) (-2))
 
 -- | The one rounding rule for shares and rates: four decimal places of a
 -- percent point (so 26.66666... becomes 26.6667), halves away from zero.

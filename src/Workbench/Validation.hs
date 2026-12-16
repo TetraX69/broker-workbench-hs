@@ -42,6 +42,7 @@ import Workbench.PostBind
 import Workbench.QuoteTotal
 import Workbench.ClaimRecovery
 import Workbench.Pricing
+import Workbench.Pricing.Renewal
 import Workbench.Sanctions
 import Workbench.Signing
 import Workbench.Tax
@@ -71,6 +72,7 @@ data ValidationError
   | TaxProblem TaxError
   | QuoteProblem QuoteError
   | ClaimProblem ClaimError
+  | RenewalProblem RenewalError
   deriving (Eq, Show)
 
 -- | How serious a finding is. Notes are amber ('SeverityWarning');
@@ -123,6 +125,7 @@ explain problem =
     LineProblem err -> explainLine err
     SigningProblem err -> explainSigning err
     PricingProblem err -> explainPricing err
+    RenewalProblem err -> explainRenewal err
     DivisionNote difference ->
       "The sections add up to "
         <> renderMoney difference
@@ -182,6 +185,28 @@ explainPricing err =
     PremiumCannotBeNegative premium -> "A premium cannot be negative, but this one is " <> renderMoney premium <> "."
     BrokerageOutOfRange inner -> "Brokerage is a percentage of premium. " <> explainMoney inner
     AmountCannotBeNegative amount -> "A cap or fee cannot be negative, but this one is " <> renderMoney amount <> "."
+
+explainRenewal :: RenewalError -> Text
+explainRenewal err =
+  case err of
+    ExpiringTivNotPositive tiv ->
+      "Last year's TIV must be above nil to compare rates, but it is " <> renderMoney tiv <> "."
+    RenewalTivNotPositive tiv ->
+      "This year's TIV must be above nil to compare rates, but it is " <> renderMoney tiv <> ". Import this year's schedule first."
+    ExpiringPremiumNotPositive premium ->
+      "Last year's premium must be above nil to measure a rate change, but it is " <> renderMoney premium <> "."
+    RenewalPremiumNegative premium ->
+      "This year's premium cannot be negative, but it is " <> renderMoney premium <> "."
+    RenewalCurrencyMismatch expiring renewal ->
+      "Last year was placed in "
+        <> currencyCode expiring
+        <> " and this year in "
+        <> currencyCode renewal
+        <> ". Nothing is converted, so the two years cannot be compared."
+    TargetChangeBelowMinus100 target ->
+      "A target rate change of " <> renderPercent target <> " would take the premium below nil. The lowest possible is -100%."
+    FlatRatePremiumIsNil ->
+      "Last year's premium is too small against its TIV to give a flat-rate premium, so no percentage change can be worked out."
 
 explainImport :: ImportError -> Text
 explainImport err =

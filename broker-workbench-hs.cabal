@@ -64,6 +64,7 @@ library
         Workbench.Line
         Workbench.Signing
         Workbench.Pricing
+        Workbench.Pricing.Renewal
         Workbench.Permissions
         Workbench.Sanctions
         Workbench.Gates
@@ -155,6 +156,7 @@ test-suite broker-workbench-hs-test
         ClaimRecoverySpec
         MultiPerilSpec
         ChangeAfterFinalSpec
+        RenewalSpec
         InForceSpec
         CurrencySpec
         IdentifiersSpec
