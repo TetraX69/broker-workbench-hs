@@ -15,6 +15,8 @@ import qualified Sov.ImportSpec
 import qualified Sov.TivSpec
 import Test.Hspec (hspec)
 import qualified GatesSpec
+import qualified InForceSpec
+import qualified PostBindSpec
 import qualified ValidationSpec
 
 main :: IO ()
@@ -34,3 +36,5 @@ main = do
     SanctionsSpec.spec
     GatesSpec.spec
     ValidationSpec.spec
+    PostBindSpec.spec
+    InForceSpec.spec

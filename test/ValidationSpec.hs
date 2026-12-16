@@ -6,11 +6,12 @@ module ValidationSpec (spec) where
 import qualified Data.Text as T
 import Test.Hspec
 import Workbench.Gates
-import Workbench.Identifiers (MrcId (..))
+import Workbench.Identifiers (EndorsementId (..), MrcId (..))
 import Workbench.Layer
 import Workbench.Line
 import Workbench.Money
 import Workbench.Permissions
+import Workbench.PostBind
 import Workbench.Pricing
 import Workbench.Signing
 import Workbench.Sov.Import (ImportError (..))
@@ -83,3 +84,42 @@ spec = do
             , GateProblem (StageHasNoButton FirmOrder)
             ]
       all (not . T.null . explain) samples `shouldBe` True
+
+  describe "post-bind refusals" $ do
+    let postBind :: PostBindError -> ValidationError
+        postBind = PostBindProblem
+
+    it "explains every kind of post-bind refusal in plain words" $ do
+      let ghost = EndorsementId "SC-000036-P01-M01-E99"
+          samples =
+            [ Refused (NotPermitted RaiseEndorsement ReadOnly)
+            , PeriodNotBound
+            , PeriodTakesNoEndorsement PeriodCancelled
+            , UnknownEndorsementType "Made up"
+            , DescriptionRequired
+            , ReasonMissing
+            , NoMrcTicked
+            , UnknownMrc (MrcId "SC-000036-P01-M09")
+            , DetailDoesNotMatchType
+            , TivCannotBeNegative
+            , NewLimitMustBePositive
+            , NewAttachmentCannotBeNegative
+            , PremiumAmountMustBePositive
+            , CancellationCannotBeAdditional
+            , EndorsementNotFound ghost
+            , EndorsementIsNotOpen Agreed
+            , NotInStatus Draft
+            , StillNeeded [MissingAgreementBasis, MissingPremiumChoice, MissingPremiumAdjustment]
+            , ShareMustBeAboveNilUpTo100 (Percent 0)
+            , JoiningMarketMissing
+            , ReviewerRaisedChange
+            ]
+      all (not . T.null . explain . postBind) samples `shouldBe` True
+
+    it "names what is still needed before an endorsement goes for peer review" $ do
+      let text = explain (postBind (StillNeeded [MissingAgreementBasis, MissingPremiumChoice]))
+      text `shouldSatisfy` T.isInfixOf "agreement"
+      text `shouldSatisfy` T.isInfixOf "premium"
+
+    it "treats a post-bind refusal as blocking" $ do
+      isBlocking (postBind PeriodNotBound) `shouldBe` True

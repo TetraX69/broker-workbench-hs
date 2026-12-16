@@ -68,6 +68,8 @@ library
         Workbench.Sanctions
         Workbench.Gates
         Workbench.Validation
+        Workbench.PostBind
+        Workbench.PostBind.InForce
         Workbench.Sov.Fields
         Workbench.Sov.Types
         Workbench.Sov.Tiv
@@ -139,6 +141,9 @@ test-suite broker-workbench-hs-test
         SanctionsSpec
         GatesSpec
         ValidationSpec
+        PostBindSupport
+        PostBindSpec
+        InForceSpec
         CurrencySpec
         IdentifiersSpec
         Sov.TivSpec

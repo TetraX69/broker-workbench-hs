@@ -57,6 +57,7 @@ module Workbench.Gates
   , stageAfterBinding
     -- * Why a gate is shut
   , GateBlock (..)
+  , requirePermission
   ) where
 
 import Data.Text (Text)

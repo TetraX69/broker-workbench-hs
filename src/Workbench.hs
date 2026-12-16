@@ -12,6 +12,8 @@ module Workbench
   , module Workbench.Sanctions
   , module Workbench.Gates
   , module Workbench.Validation
+  , module Workbench.PostBind
+  , module Workbench.PostBind.InForce
   , module Workbench.Signing
   , module Workbench.Sov.Fields
   , module Workbench.Sov.Types
@@ -32,5 +34,7 @@ import Workbench.Permissions
 import Workbench.Sanctions
 import Workbench.Gates
 import Workbench.Validation
+import Workbench.PostBind
+import Workbench.PostBind.InForce
 import Workbench.Signing
 import Workbench.Sov.Types

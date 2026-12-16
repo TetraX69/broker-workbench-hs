@@ -35,6 +35,7 @@ import Workbench.Layer
 import Workbench.Line
 import Workbench.Money
 import Workbench.Permissions
+import Workbench.PostBind
 import Workbench.Pricing
 import Workbench.Sanctions
 import Workbench.Signing
@@ -58,6 +59,7 @@ data ValidationError
   | ScreeningGapProblem ScreeningGap
   | SanctionsProblem SanctionsError
   | GateProblem GateBlock
+  | PostBindProblem PostBindError
   deriving (Eq, Show)
 
 -- | How serious a finding is. Notes are amber ('SeverityWarning');
@@ -121,6 +123,7 @@ explain problem =
     ScreeningGapProblem gap -> explainGap gap
     SanctionsProblem err -> explainSanctions err
     GateProblem block -> explainGate block
+    PostBindProblem err -> explainPostBind err
 
 explainMoney :: MoneyError -> Text
 explainMoney err =
@@ -245,3 +248,48 @@ explainGate block =
 
 mrcText :: MrcId -> Text
 mrcText = mrcIdText
+
+explainPostBind :: PostBindError -> Text
+explainPostBind err =
+  case err of
+    Refused block -> explainGate block
+    PeriodNotBound -> "A change is raised once the policy period is Bound. Before Bound the record is edited directly."
+    PeriodTakesNoEndorsement status ->
+      "This policy period is " <> periodStatusLabel status <> ". It takes no new endorsement."
+    UnknownEndorsementType name -> "\"" <> name <> "\" is not an endorsement type of this firm."
+    DescriptionRequired -> "Describe the change."
+    ReasonMissing -> "A reason is required."
+    EffectiveBeforeInception _ -> "The effective date is before inception."
+    EffectiveAfterExpiry _ -> "The effective date is after the expiry in force."
+    NoMrcTicked -> "Tick at least one MRC the change affects."
+    UnknownMrc mrc -> mrcText mrc <> " is not a bound MRC of this policy period."
+    DetailDoesNotMatchType -> "The detail given does not belong to this type of endorsement."
+    PartiesIncomplete gaps -> "The new party details are incomplete. " <> T.intercalate " " (map explainGap gaps)
+    TivCannotBeNegative -> "The TIV in force cannot be negative."
+    NewLimitMustBePositive -> "A new limit must be more than nil."
+    NewAttachmentCannotBeNegative -> "A new attachment point cannot be below nil."
+    PremiumAmountMustBePositive -> "An additional or return premium must be more than nil. Use nil premium for no premium."
+    CancellationCannotBeAdditional -> "A cancellation carries a return premium or nil."
+    EndorsementNotFound _ -> "That endorsement does not exist."
+    EndorsementIsNotOpen status ->
+      "This endorsement is " <> T.toLower (endorsementStatusLabel status) <> " and can no longer be changed."
+    NotInStatus status ->
+      "This endorsement is " <> T.toLower (endorsementStatusLabel status) <> ", which is not the stage this step needs."
+    StillNeeded missing -> "Still needed: " <> T.intercalate "; " (map explainMissing missing) <> "."
+    NotASignedLine _ -> "Choose from the MRC's lines in force."
+    ShareMustBeAboveNilUpTo100 share -> "A share must be more than nil and at most 100%, but this one is " <> renderPercent share <> "."
+    JoiningMarketMissing -> "Give the joining market."
+    LineChangedTwice _ -> "A line can be changed once in one endorsement."
+    ReviewerRaisedChange -> "You raised this change, so its peer review must come from another user who may give it."
+
+explainMissing :: MissingItem -> Text
+explainMissing item =
+  case item of
+    MissingAgreementBasis -> "agreement basis"
+    MissingAgreementParty -> "at least one agreement party"
+    MissingPremiumChoice -> "premium: additional, return or nil"
+    MissingLimitOrAttachment -> "a new limit or attachment"
+    MissingNewExpiry -> "the new expiry date"
+    NewExpiryNotLater _ -> "an expiry date after the one now in force"
+    MissingCarrierChange -> "a line leaving, joining or changing share"
+    MissingPremiumAdjustment -> "an additional or return premium"
