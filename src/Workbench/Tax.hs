@@ -14,10 +14,12 @@
 --   __state of filing__. It is the insured's home state unless the placement
 --   names a different one ('placementTaxFilingStateOverride'). The tax is
 --   never split between states by where the locations are.
--- * __Each state says what it taxes.__ A state's rule is either
---   'PremiumOnly' or 'PremiumPlusFees' (premium plus taxable broker and
---   policy fees). It is a field on the state's record, not buried in the
---   arithmetic.
+-- * __Each line says what it taxes.__ Every tax or fee line of a state is
+--   either 'PremiumOnly' or 'PremiumPlusFees' (premium plus taxable broker
+--   and policy fees). It is a field on the line, not buried in the
+--   arithmetic, because lines of one state can differ: Illinois charges its
+--   Fire Marshal tax on premium only, and its other lines on premium plus
+--   fees.
 --
 -- Rounding: each tax or fee line is its rate times the full taxable base,
 -- rounded to the nearest cent, exact halves away from zero
@@ -26,7 +28,8 @@
 -- gives negative taxes of the same size.
 --
 -- Haskell view: the states live in a 'TaxTable', which is plain data. To add
--- a state, or change a rate, build a 'StateTaxRule' with 'mkStateTaxRule'
+-- a state, or change a rate, build the lines with 'mkTaxComponent', put them
+-- in a 'StateTaxRule' with 'mkStateTaxRule'
 -- and call 'setStateRule'. Nothing in 'calculateTaxes' names a state.
 --
 -- The seed rates in 'defaultTaxTable' are the figures supplied by the
@@ -44,11 +47,11 @@ module Workbench.Tax
   , TaxComponent
   , taxComponentName
   , taxComponentKind
+  , taxComponentBasis
   , taxComponentRate
   , mkTaxComponent
   , StateTaxRule
   , stateRuleState
-  , stateRuleBasis
   , stateRuleComponents
   , mkStateTaxRule
     -- * The table
@@ -121,6 +124,7 @@ data TaxComponentKind
 data TaxComponent = TaxComponent
   { taxComponentStoredName :: Text
   , taxComponentStoredKind :: TaxComponentKind
+  , taxComponentStoredBasis :: TaxableBasis
   , taxComponentStoredRate :: Percent
   }
   deriving (Eq, Show)
@@ -133,21 +137,25 @@ taxComponentName = taxComponentStoredName
 taxComponentKind :: TaxComponent -> TaxComponentKind
 taxComponentKind = taxComponentStoredKind
 
+-- | What this line is charged on: premium only, or premium plus fees.
+taxComponentBasis :: TaxComponent -> TaxableBasis
+taxComponentBasis = taxComponentStoredBasis
+
 -- | The rate, in percent points (4.94 means 4.94%).
 taxComponentRate :: TaxComponent -> Percent
 taxComponentRate = taxComponentStoredRate
 
--- | Build one rate. It needs a name and a rate from 0 to 100.
-mkTaxComponent :: Text -> TaxComponentKind -> Percent -> Either TaxError TaxComponent
-mkTaxComponent name kind rate
+-- | Build one line. It needs a name, what it is charged on, and a rate from
+-- 0 to 100.
+mkTaxComponent :: Text -> TaxComponentKind -> TaxableBasis -> Percent -> Either TaxError TaxComponent
+mkTaxComponent name kind basis rate
   | T.null (T.strip name) = Left TaxComponentNameMissing
   | percentPoints rate < 0 || percentPoints rate > 100 = Left (TaxRateOutOfRange name rate)
-  | otherwise = Right (TaxComponent (T.strip name) kind rate)
+  | otherwise = Right (TaxComponent (T.strip name) kind basis rate)
 
 -- | Everything one state charges. Built only with 'mkStateTaxRule'.
 data StateTaxRule = StateTaxRule
   { stateRuleStoredState :: StateCode
-  , stateRuleStoredBasis :: TaxableBasis
   , stateRuleStoredComponents :: [TaxComponent]
   }
   deriving (Eq, Show)
@@ -156,24 +164,20 @@ data StateTaxRule = StateTaxRule
 stateRuleState :: StateTaxRule -> StateCode
 stateRuleState = stateRuleStoredState
 
--- | What the state taxes: premium only, or premium plus fees.
-stateRuleBasis :: StateTaxRule -> TaxableBasis
-stateRuleBasis = stateRuleStoredBasis
-
 -- | The state's tax and fee lines, in invoice order.
 stateRuleComponents :: StateTaxRule -> [TaxComponent]
 stateRuleComponents = stateRuleStoredComponents
 
 -- | Build a state's rule. It needs at least one line, and no two lines may
 -- share a name.
-mkStateTaxRule :: StateCode -> TaxableBasis -> [TaxComponent] -> Either TaxError StateTaxRule
-mkStateTaxRule state basis components
+mkStateTaxRule :: StateCode -> [TaxComponent] -> Either TaxError StateTaxRule
+mkStateTaxRule state components
   | null components = Left (NoTaxComponents state)
   | otherwise =
       let names = map taxComponentName components
        in case [name | (index, name) <- zip [0 :: Int ..] names, name `elem` take index names] of
             (repeated : _) -> Left (DuplicateTaxComponent state repeated)
-            [] -> Right (StateTaxRule state basis components)
+            [] -> Right (StateTaxRule state components)
 
 -- | The states the workbench knows how to tax. Plain data, so a state can be
 -- added or changed without touching the arithmetic.
@@ -217,30 +221,28 @@ removeStateRule state (TaxTable rules) =
   TaxTable [rule | rule <- rules, stateRuleState rule /= state]
 
 -- | The starting table: FL, TX, CA, NY and IL, as supplied by the broker.
--- All five tax the gross placed premium plus taxable fees. Illinois also
--- charges a Fire Marshal tax on property premium, treated here as a line on
--- the same base.
+-- Every line taxes the gross placed premium plus taxable fees, except the
+-- Illinois Fire Marshal tax, which is charged on premium only.
 defaultTaxTable :: TaxTable
 defaultTaxTable =
   TaxTable
-    [ seed "FL" [("Florida surplus lines tax", KindSurplusLinesTax, Percent 4.94), ("FSLSO stamping fee", KindStampingFee, Percent 0.06)]
-    , seed "TX" [("Texas surplus lines tax", KindSurplusLinesTax, Percent 4.85), ("SLTX stamping fee", KindStampingFee, Percent 0.04)]
-    , seed "CA" [("California surplus lines tax", KindSurplusLinesTax, Percent 3.00), ("SLA stamping fee", KindStampingFee, Percent 0.18)]
-    , seed "NY" [("New York surplus lines tax", KindSurplusLinesTax, Percent 3.60), ("ELANY stamping fee", KindStampingFee, Percent 0.15)]
+    [ seed "FL" [("Florida surplus lines tax", KindSurplusLinesTax, PremiumPlusFees, Percent 4.94), ("FSLSO stamping fee", KindStampingFee, PremiumPlusFees, Percent 0.06)]
+    , seed "TX" [("Texas surplus lines tax", KindSurplusLinesTax, PremiumPlusFees, Percent 4.85), ("SLTX stamping fee", KindStampingFee, PremiumPlusFees, Percent 0.04)]
+    , seed "CA" [("California surplus lines tax", KindSurplusLinesTax, PremiumPlusFees, Percent 3.00), ("SLA stamping fee", KindStampingFee, PremiumPlusFees, Percent 0.18)]
+    , seed "NY" [("New York surplus lines tax", KindSurplusLinesTax, PremiumPlusFees, Percent 3.60), ("ELANY stamping fee", KindStampingFee, PremiumPlusFees, Percent 0.15)]
     , seed
         "IL"
-        [ ("Illinois surplus lines tax", KindSurplusLinesTax, Percent 3.50)
-        , ("Illinois stamping fee", KindStampingFee, Percent 0.04)
-        , ("Illinois Fire Marshal tax", KindFireMarshalTax, Percent 1.00)
+        [ ("Illinois surplus lines tax", KindSurplusLinesTax, PremiumPlusFees, Percent 3.50)
+        , ("Illinois stamping fee", KindStampingFee, PremiumPlusFees, Percent 0.04)
+        , ("Illinois Fire Marshal tax", KindFireMarshalTax, PremiumOnly, Percent 1.00)
         ]
     ]
   where
-    seed :: Text -> [(Text, TaxComponentKind, Percent)] -> StateTaxRule
+    seed :: Text -> [(Text, TaxComponentKind, TaxableBasis, Percent)] -> StateTaxRule
     seed code components =
       StateTaxRule
         (StateCode code)
-        PremiumPlusFees
-        [TaxComponent name kind rate | (name, kind, rate) <- components]
+        [TaxComponent name kind basis rate | (name, kind, basis, rate) <- components]
 
 -- | The state facts of one placement that decide where tax is filed.
 data PlacementTaxState = PlacementTaxState
@@ -263,6 +265,9 @@ stateOfFiling placement =
 data TaxLineItem = TaxLineItem
   { taxLineName :: Text
   , taxLineKind :: TaxComponentKind
+  , taxLineBasis :: TaxableBasis
+  , taxLineBase :: Money
+  -- ^ The amount this line's rate was applied to.
   , taxLineRate :: Percent
   , taxLineAmount :: Money
   }
@@ -271,9 +276,10 @@ data TaxLineItem = TaxLineItem
 -- | The taxes and fees of a placement, filed in one state.
 data TaxStatement = TaxStatement
   { taxStatementState :: StateCode
-  , taxStatementBasis :: TaxableBasis
-  , taxStatementBase :: Money
-  -- ^ The amount every rate was applied to.
+  , taxStatementGrossPremium :: Money
+  -- ^ The gross placed premium the taxes were worked on.
+  , taxStatementTaxableFees :: Money
+  -- ^ The taxable fees, counted only by lines whose basis is 'PremiumPlusFees'.
   , taxStatementLines :: [TaxLineItem]
   , taxStatementTotal :: Money
   -- ^ The rounded lines added up. Separate from the premium.
@@ -283,35 +289,39 @@ data TaxStatement = TaxStatement
 -- | Work out the surplus lines tax and stamping fees.
 --
 -- The premium is the gross placed premium, before taxes, fees and
--- commission. The fees are the taxable broker and policy fees; they are
--- counted only in a state whose rule is 'PremiumPlusFees'.
+-- commission. The fees are the taxable broker and policy fees; each line
+-- counts them only if its own basis is 'PremiumPlusFees'.
 calculateTaxes :: TaxTable -> PlacementTaxState -> Money -> Money -> Either TaxError TaxStatement
 calculateTaxes table placement grossPlacedPremium taxableFees
   | taxableFees < zeroMoney = Left (TaxableFeesCannotBeNegative taxableFees)
   | otherwise = do
       let filingState = stateOfFiling placement
       rule <- lookupStateRule table filingState
-      let base =
-            case stateRuleBasis rule of
-              PremiumOnly -> grossPlacedPremium
-              PremiumPlusFees -> addMoney grossPlacedPremium taxableFees
-          items = [lineFor base component | component <- stateRuleComponents rule]
+      let items = map lineFor (stateRuleComponents rule)
       Right
         TaxStatement
           { taxStatementState = filingState
-          , taxStatementBasis = stateRuleBasis rule
-          , taxStatementBase = base
+          , taxStatementGrossPremium = grossPlacedPremium
+          , taxStatementTaxableFees = taxableFees
           , taxStatementLines = items
           , taxStatementTotal = sumMoney (map taxLineAmount items)
           }
   where
-    lineFor :: Money -> TaxComponent -> TaxLineItem
-    lineFor base component =
+    baseFor :: TaxComponent -> Money
+    baseFor component =
+      case taxComponentBasis component of
+        PremiumOnly -> grossPlacedPremium
+        PremiumPlusFees -> addMoney grossPlacedPremium taxableFees
+
+    lineFor :: TaxComponent -> TaxLineItem
+    lineFor component =
       TaxLineItem
         (taxComponentName component)
         (taxComponentKind component)
+        (taxComponentBasis component)
+        (baseFor component)
         (taxComponentRate component)
-        (roundToCents (moneyTimesPercent base (taxComponentRate component)))
+        (roundToCents (moneyTimesPercent (baseFor component) (taxComponentRate component)))
 
 -- | Why a state code, a rule, a table or a calculation was refused.
 data TaxError

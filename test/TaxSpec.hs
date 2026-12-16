@@ -30,8 +30,8 @@ taxesFor code premium fees =
 -- | A made-up state with one rate, to test rounding and the premium-only basis.
 oneRateTable :: TaxableBasis -> Percent -> TaxTable
 oneRateTable basis rate =
-  let component = unwrap (mkTaxComponent "Test levy" KindOtherLevy rate)
-      rule = unwrap (mkStateTaxRule (state "ZZ") basis [component])
+  let component = unwrap (mkTaxComponent "Test levy" KindOtherLevy basis rate)
+      rule = unwrap (mkStateTaxRule (state "ZZ") [component])
    in setStateRule rule (unwrap (mkTaxTable []))
 
 spec :: Spec
@@ -50,13 +50,15 @@ spec = do
     it "has FL, TX, CA, NY and IL" $ do
       taxTableStates defaultTaxTable `shouldBe` map state ["FL", "TX", "CA", "NY", "IL"]
 
-    it "taxes the premium plus taxable fees in every seeded state" $ do
-      map stateRuleBasis (taxTableRules defaultTaxTable) `shouldBe` replicate 5 PremiumPlusFees
+    it "taxes premium plus taxable fees on every seeded line except the Illinois Fire Marshal tax" $ do
+      let basisOf rule = map taxComponentBasis (stateRuleComponents rule)
+      map basisOf (take 4 (taxTableRules defaultTaxTable)) `shouldBe` replicate 4 [PremiumPlusFees, PremiumPlusFees]
+      map basisOf (drop 4 (taxTableRules defaultTaxTable)) `shouldBe` [[PremiumPlusFees, PremiumPlusFees, PremiumOnly]]
 
     it "is valid: every rule and rate passes the smart constructors" $ do
       let rebuilt rule =
-            mkStateTaxRule (stateRuleState rule) (stateRuleBasis rule)
-              =<< traverse (\c -> mkTaxComponent (taxComponentName c) (taxComponentKind c) (taxComponentRate c)) (stateRuleComponents rule)
+            mkStateTaxRule (stateRuleState rule)
+              =<< traverse (\c -> mkTaxComponent (taxComponentName c) (taxComponentKind c) (taxComponentBasis c) (taxComponentRate c)) (stateRuleComponents rule)
       map rebuilt (taxTableRules defaultTaxTable) `shouldBe` map Right (taxTableRules defaultTaxTable)
       mkTaxTable (taxTableRules defaultTaxTable) `shouldBe` Right defaultTaxTable
 
@@ -71,7 +73,7 @@ spec = do
   describe "taxes by state, on premium plus taxable fees" $ do
     it "FL: 4.94% tax and 0.06% FSLSO fee on 1,000,000 premium and 5,000 fees" $ do
       let statement = taxesFor "FL" 1000000 5000
-      taxStatementBase statement `shouldBe` usd 1005000
+      map taxLineBase (taxStatementLines statement) `shouldBe` [usd 1005000, usd 1005000]
       amounts statement `shouldBe` [usd 49647, usd 603]
       taxStatementTotal statement `shouldBe` usd 50250
 
@@ -90,12 +92,13 @@ spec = do
       amounts statement `shouldBe` [usd 36000, usd 1500]
       taxStatementTotal statement `shouldBe` usd 37500
 
-    it "IL: 3.50% tax, 0.04% stamping fee and 1.00% Fire Marshal tax on 1,010,000" $ do
+    it "IL: tax and stamping fee on premium plus fees (1,010,000), Fire Marshal tax on premium only (1,000,000)" $ do
       let statement = taxesFor "IL" 1000000 10000
-      taxStatementBase statement `shouldBe` usd 1010000
-      amounts statement `shouldBe` [usd 35350, usd 404, usd 10100]
+      map taxLineBase (taxStatementLines statement) `shouldBe` [usd 1010000, usd 1010000, usd 1000000]
+      map taxLineBasis (taxStatementLines statement) `shouldBe` [PremiumPlusFees, PremiumPlusFees, PremiumOnly]
+      amounts statement `shouldBe` [usd 35350, usd 404, usd 10000]
       map taxLineKind (taxStatementLines statement) `shouldBe` [KindSurplusLinesTax, KindStampingFee, KindFireMarshalTax]
-      taxStatementTotal statement `shouldBe` usd 45854
+      taxStatementTotal statement `shouldBe` usd 45754
 
     it "keeps each tax and fee as its own line, with its name and rate" $ do
       let statement = taxesFor "FL" 1000000 0
@@ -125,15 +128,24 @@ spec = do
     it "PremiumOnly leaves taxable fees out of the base" $ do
       let table = oneRateTable PremiumOnly (Percent 10)
           statement = unwrap (calculateTaxes table (homeIn (state "ZZ")) (usd 1000) (usd 500))
-      taxStatementBase statement `shouldBe` usd 1000
+      map taxLineBase (taxStatementLines statement) `shouldBe` [usd 1000]
       amounts statement `shouldBe` [usd 100]
-      taxStatementBasis statement `shouldBe` PremiumOnly
+      map taxLineBasis (taxStatementLines statement) `shouldBe` [PremiumOnly]
 
     it "PremiumPlusFees adds taxable fees to the base" $ do
       let table = oneRateTable PremiumPlusFees (Percent 10)
           statement = unwrap (calculateTaxes table (homeIn (state "ZZ")) (usd 1000) (usd 500))
-      taxStatementBase statement `shouldBe` usd 1500
+      map taxLineBase (taxStatementLines statement) `shouldBe` [usd 1500]
       amounts statement `shouldBe` [usd 150]
+
+    it "lets two lines of one state use different bases" $ do
+      let full = unwrap (mkTaxComponent "On both" KindSurplusLinesTax PremiumPlusFees (Percent 10))
+          bare = unwrap (mkTaxComponent "On premium" KindOtherLevy PremiumOnly (Percent 10))
+          table = setStateRule (unwrap (mkStateTaxRule (state "ZZ") [full, bare])) (unwrap (mkTaxTable []))
+          statement = unwrap (calculateTaxes table (homeIn (state "ZZ")) (usd 1000) (usd 500))
+      amounts statement `shouldBe` [usd 150, usd 100]
+      taxStatementGrossPremium statement `shouldBe` usd 1000
+      taxStatementTaxableFees statement `shouldBe` usd 500
 
     it "does not accept negative fees" $ do
       calculateTaxes defaultTaxTable (homeIn (state "FL")) (usd 1000) (usd (-1))
@@ -162,7 +174,7 @@ spec = do
         `shouldBe` Left (StateNotInTable (state "WA"))
 
   describe "keeping the table up to date" $ do
-    let washington = unwrap (mkStateTaxRule (state "WA") PremiumOnly [unwrap (mkTaxComponent "Washington surplus lines tax" KindSurplusLinesTax (Percent 2))])
+    let washington = unwrap (mkStateTaxRule (state "WA") [unwrap (mkTaxComponent "Washington surplus lines tax" KindSurplusLinesTax PremiumOnly (Percent 2))])
 
     it "adds a new state without touching the arithmetic" $ do
       let table = setStateRule washington defaultTaxTable
@@ -170,7 +182,7 @@ spec = do
       amounts (unwrap (calculateTaxes table (homeIn (state "WA")) (usd 1000000) zeroMoney)) `shouldBe` [usd 20000]
 
     it "replaces a state's rule when it is set again, keeping its place in the table" $ do
-      let newFlorida = unwrap (mkStateTaxRule (state "FL") PremiumOnly [unwrap (mkTaxComponent "Florida surplus lines tax" KindSurplusLinesTax (Percent 5))])
+      let newFlorida = unwrap (mkStateTaxRule (state "FL") [unwrap (mkTaxComponent "Florida surplus lines tax" KindSurplusLinesTax PremiumOnly (Percent 5))])
           table = setStateRule newFlorida defaultTaxTable
       taxTableStates table `shouldBe` taxTableStates defaultTaxTable
       amounts (unwrap (calculateTaxes table (homeIn (state "FL")) (usd 1000) (usd 1000))) `shouldBe` [usd 50]
@@ -180,15 +192,15 @@ spec = do
 
   describe "refusing bad rules" $ do
     it "refuses a line with no name, or a rate outside 0 to 100" $ do
-      mkTaxComponent "  " KindStampingFee (Percent 1) `shouldBe` Left TaxComponentNameMissing
-      mkTaxComponent "Levy" KindStampingFee (Percent 100.01) `shouldBe` Left (TaxRateOutOfRange "Levy" (Percent 100.01))
-      mkTaxComponent "Levy" KindStampingFee (Percent (-1)) `shouldBe` Left (TaxRateOutOfRange "Levy" (Percent (-1)))
-      mkTaxComponent "Levy" KindStampingFee (Percent 0) `shouldSatisfy` isRight'
+      mkTaxComponent "  " KindStampingFee PremiumOnly (Percent 1) `shouldBe` Left TaxComponentNameMissing
+      mkTaxComponent "Levy" KindStampingFee PremiumOnly (Percent 100.01) `shouldBe` Left (TaxRateOutOfRange "Levy" (Percent 100.01))
+      mkTaxComponent "Levy" KindStampingFee PremiumOnly (Percent (-1)) `shouldBe` Left (TaxRateOutOfRange "Levy" (Percent (-1)))
+      mkTaxComponent "Levy" KindStampingFee PremiumOnly (Percent 0) `shouldSatisfy` isRight'
 
     it "refuses a state with no lines, or two lines of the same name" $ do
-      mkStateTaxRule (state "WA") PremiumOnly [] `shouldBe` Left (NoTaxComponents (state "WA"))
-      let levy = unwrap (mkTaxComponent "Levy" KindOtherLevy (Percent 1))
-      mkStateTaxRule (state "WA") PremiumOnly [levy, levy] `shouldBe` Left (DuplicateTaxComponent (state "WA") "Levy")
+      mkStateTaxRule (state "WA") [] `shouldBe` Left (NoTaxComponents (state "WA"))
+      let levy = unwrap (mkTaxComponent "Levy" KindOtherLevy PremiumOnly (Percent 1))
+      mkStateTaxRule (state "WA") [levy, levy] `shouldBe` Left (DuplicateTaxComponent (state "WA") "Levy")
 
     it "refuses a table with the same state twice" $ do
       let rules = taxTableRules defaultTaxTable
