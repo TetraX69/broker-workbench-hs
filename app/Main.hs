@@ -6,6 +6,8 @@
 --
 -- * @PORT@         - the port to listen on (default 8080)
 -- * @HOST@         - the address to listen on (default 127.0.0.1, this machine only)
+-- * @ACCESS_CODE@  - when set, every /api route needs this code in the
+--                    X-Access-Code header (or as a Bearer token)
 -- * @CORS_ORIGINS@ - comma-separated web origins allowed to call the engine
 --                    from a browser (default: any)
 module Main (main) where
@@ -13,6 +15,7 @@ module Main (main) where
 import qualified Data.ByteString.Char8 as ByteString
 import Data.Maybe (fromMaybe)
 import System.Environment (lookupEnv)
+import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 import Text.Read (readMaybe)
 import Workbench.Api (ApiSettings (..), defaultApiSettings, runApi)
@@ -23,6 +26,16 @@ main = do
   portText <- lookupEnv "PORT"
   hostText <- lookupEnv "HOST"
   originsText <- lookupEnv "CORS_ORIGINS"
+  codeText <- lookupEnv "ACCESS_CODE"
+  accessCode <-
+    case codeText of
+      Nothing -> pure Nothing
+      Just text ->
+        if all (`elem` (" \t\r\n" :: String)) text
+          then do
+            hPutStrLn stderr "ACCESS_CODE is set but empty. Give it a value, or leave it unset to run without an access code."
+            exitFailure
+          else pure (Just (ByteString.pack text))
   let fallback = defaultApiSettings
   port <- case portText of
     Nothing -> pure (apiSettingsPort fallback)
@@ -41,6 +54,7 @@ main = do
           { apiSettingsHost = fromMaybe (apiSettingsHost fallback) hostText
           , apiSettingsPort = port
           , apiSettingsCorsOrigins = origins
+          , apiSettingsAccessCode = accessCode
           }
-  hPutStrLn stderr ("Broker Workbench engine listening on " ++ apiSettingsHost settings ++ ":" ++ show port)
+  hPutStrLn stderr ("Broker Workbench engine listening on " ++ apiSettingsHost settings ++ ":" ++ show port ++ (if accessCode == Nothing then " (no access code)" else " (access code required)"))
   runApi settings

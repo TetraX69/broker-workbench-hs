@@ -32,6 +32,7 @@ spec = do
     it "treats refusals as errors" $ do
       severityOf (LayerProblem (LimitMustBePositive (Money 0))) `shouldBe` SeverityError
       severityOf (GateProblem SanctionsMatchOpen) `shouldBe` SeverityError
+      severityOf (GateProblem SanctionsNotScreened) `shouldBe` SeverityError
       isBlocking (PricingProblem (PremiumCannotBeNegative (Money (-1)))) `shouldBe` True
 
     it "treats an Excess of Loss attaching at nil as an amber note, not a refusal" $ do

@@ -109,6 +109,7 @@ data GateBlock
   -- ^ The MRC, its order, and what is signed.
   | GroupOrdersAbove100 LayerGroupKey Percent
   -- ^ The layer group and its orders in total.
+  | SanctionsNotScreened
   | SanctionsMatchOpen
   | SanctionsMatchConfirmed
   | NothingSigned
@@ -240,7 +241,12 @@ data GridMrc = GridMrc
   , gridMrcLines :: [Line]
   }
 
--- | Every reason the grid cannot be marked Final yet, so the Signing panel
+-- | Every reason the grid cannot be marked Final yet. Sanctions screening
+-- must have been run: a placement that has not been screened is blocked, as
+-- are an open match and a confirmed match. Only "no match" and a match
+-- Compliance has cleared let the grid through.
+--
+-- Every reason the grid cannot be marked Final yet, so the Signing panel
 -- can list them all. An empty list means the gate is open (it says nothing
 -- about permission; see 'markGridFinal').
 finalBlocks :: Day -> ScreeningStatus -> [GridMrc] -> [GateBlock]
@@ -271,10 +277,11 @@ finalBlocks today screening mrcs =
 
     sanctionBlocks :: [GateBlock]
     sanctionBlocks =
-      case sanctionsBlock screening of
-        Just OpenMatchBlocks -> [SanctionsMatchOpen]
-        Just ConfirmedMatchBlocks -> [SanctionsMatchConfirmed]
-        Nothing -> []
+      [SanctionsNotScreened | screening == NotScreened]
+        ++ case sanctionsBlock screening of
+          Just OpenMatchBlocks -> [SanctionsMatchOpen]
+          Just ConfirmedMatchBlocks -> [SanctionsMatchConfirmed]
+          Nothing -> []
 
     hasSignedLines :: GridMrc -> Bool
     hasSignedLines mrc = signedTotal (gridMrcLines mrc) > Percent 0

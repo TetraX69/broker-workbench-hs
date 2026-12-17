@@ -83,6 +83,7 @@ library
         Workbench.Sov.Tiv
         Workbench.Sov.Import
         Workbench.Api
+        Workbench.Api.Access
         Workbench.Api.Json
         Workbench.Api.Gates
         Workbench.Api.PostBind
@@ -217,4 +218,5 @@ test-suite broker-workbench-hs-test
         text,
         time,
         wai,
-        wai-extra
+        wai-extra,
+        case-insensitive

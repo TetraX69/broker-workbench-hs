@@ -7,16 +7,19 @@ module ApiSpec (spec) where
 import Data.Aeson (Value (..), decode, eitherDecode, encode, toJSON)
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
+import qualified Data.ByteString as ByteString
 import qualified Data.ByteString.Lazy as LazyBytes
+import qualified Data.CaseInsensitive as CI
 import Data.Scientific (Scientific)
 import Data.Text (Text)
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TextEncoding
-import Network.HTTP.Types (hContentType, methodOptions, methodPost, status200, status400, status404)
+import Network.HTTP.Types (hContentType, methodOptions, methodPost, status200, status400, status401, status404)
 import Network.Wai (Application, Request, defaultRequest, requestHeaders, requestMethod)
 import Network.Wai.Test (SRequest (..), SResponse (..), request, runSession, setPath, srequest)
 import Test.Hspec
-import Workbench.Api (apiApplication)
+import Workbench.Api (apiApplication, apiApplicationWith)
+import Workbench.Api.Access (sameSecret)
 
 -- ---------------------------------------------------------------------------
 -- Helpers
@@ -177,6 +180,9 @@ spec = do
   apiReplySpec application
   endorseSpec application
   aliasSpec application
+  screeningGuardSpec application
+  sameSecretSpec
+  accessSpec
   corsSpec
 
 healthSpec :: Application -> Spec
@@ -905,6 +911,164 @@ aliasSpec application =
       simpleStatus response `shouldBe` status200
       numberAt ["summary", "tiv"] (replyJson response) `shouldBe` Just 1750000
       length (listAt ["warnings"] (replyJson response)) `shouldBe` 0
+
+
+-- ---------------------------------------------------------------------------
+-- Step 25: the access code and the screening guard
+
+-- | A request to a path of the in-memory application with some headers.
+postWith :: Application -> [(CI.CI ByteString.ByteString, ByteString.ByteString)] -> LazyBytes.ByteString -> Value -> IO SResponse
+postWith application headers path body = do
+  let base =
+        (setPath requestTemplate (LazyBytes.toStrict path))
+          { requestMethod = methodPost
+          , requestHeaders = requestHeaders requestTemplate ++ headers
+          }
+  runSession (srequest (SRequest base (encode body))) application
+
+-- | A GET with some headers.
+getWith :: Application -> [(CI.CI ByteString.ByteString, ByteString.ByteString)] -> ByteString.ByteString -> IO SResponse
+getWith application headers path =
+  runSession (request ((setPath requestTemplate path) {requestHeaders = requestHeaders requestTemplate ++ headers})) application
+
+screeningGuardSpec :: Application -> Spec
+screeningGuardSpec application =
+  describe "Mark Final and sanctions screening" $ do
+    let finalCheck screening =
+          postJson application "/api/placement/final-check" $
+            bodyText ("{\"user\":" <> brokerAnn <> ",\"today\":\"2027-01-01\"" <> screening <> ",\"mrcs\":[" <> gridMrc <> "]}")
+    it "blocks a placement that has not been screened, in plain English" $ do
+      response <- finalCheck ",\"screening\":\"notScreened\""
+      shouldBeRefusal response
+      map (T.isInfixOf "screening has not been run") (errorsOf response) `shouldBe` [True]
+    it "treats a missing screening field as not screened" $ do
+      response <- finalCheck ""
+      shouldBeRefusal response
+      map (T.isInfixOf "screening has not been run") (errorsOf response) `shouldBe` [True]
+    it "lets a clear result and a cleared match through" $ do
+      clear <- finalCheck ",\"screening\":\"noMatch\""
+      cleared <- finalCheck ",\"screening\":\"matchCleared\""
+      simpleStatus clear `shouldBe` status200
+      simpleStatus cleared `shouldBe` status200
+    it "still blocks an open match and a confirmed match" $ do
+      open <- finalCheck ",\"screening\":\"potentialMatch\""
+      confirmed <- finalCheck ",\"screening\":\"matchConfirmed\""
+      shouldBeRefusal open
+      shouldBeRefusal confirmed
+
+sameSecretSpec :: Spec
+sameSecretSpec =
+  describe "comparing access codes" $ do
+    it "accepts the same code" $ do
+      sameSecret "s3cret" "s3cret" `shouldBe` True
+    it "refuses a different code of the same length" $ do
+      sameSecret "s3creT" "s3cret" `shouldBe` False
+      sameSecret "a3cret" "s3cret" `shouldBe` False
+    it "refuses a code that is a prefix of the real one, or longer than it" $ do
+      sameSecret "s3cre" "s3cret" `shouldBe` False
+      sameSecret "s3crets" "s3cret" `shouldBe` False
+    it "refuses an empty code against a real one" $ do
+      sameSecret "" "s3cret" `shouldBe` False
+    it "refuses a code that differs only by trailing zero bytes" $ do
+      sameSecret "s3cret\0" "s3cret" `shouldBe` False
+
+accessSpec :: Spec
+accessSpec =
+  describe "the access code" $ do
+    let code = "s3cret"
+        origin = [("Origin", "http://localhost:5173")]
+        guarded = runIO (apiApplicationWith Nothing (Just code))
+    application <- guarded
+    it "refuses an /api request with no code (401, nothing run)" $ do
+      response <- postJson application "/api/placement/sign" signBody
+      simpleStatus response `shouldBe` status401
+      at ["ok"] (replyJson response) `shouldBe` Just (Bool False)
+      errorsOf response `shouldBe` ["Invalid or missing access code."]
+    it "refuses a wrong code, however close" $ do
+      mapM_
+        ( \wrong -> do
+            response <- postWith application [("X-Access-Code", wrong)] "/api/placement/sign" signBody
+            simpleStatus response `shouldBe` status401
+            errorsOf response `shouldBe` ["Invalid or missing access code."]
+        )
+        ["wrong", "s3cre", "s3crets", "S3CRET", ""]
+    it "lets the right code through in the X-Access-Code header" $ do
+      response <- postWith application [("X-Access-Code", code)] "/api/placement/sign" signBody
+      simpleStatus response `shouldBe` status200
+      at ["ok"] (replyJson response) `shouldBe` Just (Bool True)
+    it "lets the right code through as a Bearer token, in any letter case" $ do
+      bearer <- postWith application [("Authorization", "Bearer s3cret")] "/api/placement/sign" signBody
+      lower <- postWith application [("Authorization", "bearer s3cret")] "/api/placement/sign" signBody
+      simpleStatus bearer `shouldBe` status200
+      simpleStatus lower `shouldBe` status200
+    it "refuses a wrong Bearer token and a non-Bearer scheme" $ do
+      wrong <- postWith application [("Authorization", "Bearer nope")] "/api/placement/sign" signBody
+      basic <- postWith application [("Authorization", "Basic s3cret")] "/api/placement/sign" signBody
+      simpleStatus wrong `shouldBe` status401
+      simpleStatus basic `shouldBe` status401
+    it "treats a good code as normal: a bad request is still a 400 with its own message" $ do
+      response <- postWith application [("X-Access-Code", code)] "/api/placement/sign" (jsonOf "{\"asOf\":\"2027-01-01\",\"order\":100}")
+      shouldBeRefusal response
+      map (T.isInfixOf "lines") (errorsOf response) `shouldBe` [True]
+    it "protects every /api route, not just one" $ do
+      codes <-
+        mapM
+          (\path -> simpleStatus <$> postJson application path (jsonOf "{}"))
+          [ "/api/sov/import"
+          , "/api/placement/sign"
+          , "/api/quote/calculate"
+          , "/api/quote/from-inforce"
+          , "/api/claims/recover"
+          , "/api/postbind/endorse"
+          , "/api/placement/final-check"
+          , "/api/placement/change-after-final"
+          , "/api/placement/api-reply"
+          , "/api/nothing/here"
+          ]
+      codes `shouldBe` replicate 10 status401
+    it "keeps /health open and says the code is switched on, without saying what it is" $ do
+      response <- getWith application [] "/health"
+      simpleStatus response `shouldBe` status200
+      at ["authEnabled"] (replyJson response) `shouldBe` Just (Bool True)
+      ByteString.isInfixOf "s3cret" (LazyBytes.toStrict (simpleBody response)) `shouldBe` False
+    it "reports no access code when none is set" $ do
+      open <- apiApplication Nothing
+      response <- getWith open [] "/health"
+      at ["authEnabled"] (replyJson response) `shouldBe` Just (Bool False)
+    it "answers a browser preflight without a code" $ do
+      let preflight =
+            (setPath requestTemplate "/api/placement/sign")
+              { requestMethod = methodOptions
+              , requestHeaders =
+                  origin
+                    ++ [ ("Access-Control-Request-Method", "POST")
+                       , ("Access-Control-Request-Headers", "content-type,x-access-code")
+                       ]
+              }
+      response <- runSession (request preflight) application
+      simpleStatus response `shouldBe` status200
+      lookup "Access-Control-Allow-Origin" (simpleHeaders response) `shouldNotBe` Nothing
+    it "lets the browser send the code header (it is in the allowed request headers)" $ do
+      let preflight =
+            (setPath requestTemplate "/api/placement/sign")
+              { requestMethod = methodOptions
+              , requestHeaders =
+                  origin
+                    ++ [ ("Access-Control-Request-Method", "POST")
+                       , ("Access-Control-Request-Headers", "x-access-code")
+                       ]
+              }
+      response <- runSession (request preflight) application
+      simpleStatus response `shouldBe` status200
+      fmap (T.isInfixOf "x-access-code" . T.toLower . TextEncoding.decodeUtf8) (lookup "Access-Control-Allow-Headers" (simpleHeaders response))
+        `shouldBe` Just True
+    it "still sends the CORS headers on a 401, so the browser can read the refusal" $ do
+      response <- postWith application origin "/api/placement/sign" signBody
+      simpleStatus response `shouldBe` status401
+      lookup "Access-Control-Allow-Origin" (simpleHeaders response) `shouldNotBe` Nothing
+    it "leaves a path outside /api to the normal 404" $ do
+      response <- postJson application "/elsewhere" (jsonOf "{}")
+      simpleStatus response `shouldBe` status404
 
 corsSpec :: Spec
 corsSpec =

@@ -153,6 +153,18 @@ spec = do
       finalBlocks today (PotentialMatch []) [mrc] `shouldBe` [SanctionsMatchOpen]
       finalBlocks today (MatchConfirmed [] someDecision) [mrc] `shouldBe` [SanctionsMatchConfirmed]
 
+    it "stops a placement that has not been screened at all" $ do
+      let mrc = mrcWith "M01" upperLayer (Just (Percent 100)) [signedLine "A" 100]
+      finalBlocks today NotScreened [mrc] `shouldBe` [SanctionsNotScreened]
+
+    it "lets only a clear result or a cleared match through" $ do
+      let mrc = mrcWith "M01" upperLayer (Just (Percent 100)) [signedLine "A" 100]
+      finalBlocks today NoMatch [mrc] `shouldBe` []
+      finalBlocks today (MatchCleared [] someDecision) [mrc] `shouldBe` []
+      finalBlocks today (PotentialMatch []) [mrc] `shouldNotBe` []
+      finalBlocks today (MatchConfirmed [] someDecision) [mrc] `shouldNotBe` []
+      finalBlocks today NotScreened [mrc] `shouldNotBe` []
+
     it "does not stop a cleared match" $ do
       let mrc = mrcWith "M01" upperLayer (Just (Percent 100)) [signedLine "A" 100]
       finalBlocks today (MatchCleared [] someDecision) [mrc] `shouldBe` []
@@ -173,6 +185,12 @@ spec = do
 
     it "needs the Mark a grid Final permission" $ do
       markGridFinal grid readOnly today NoMatch [readyMrc] `shouldBe` Left [NotPermitted MarkGridFinal ReadOnly]
+
+    it "refuses an unscreened placement even when everything else is in order" $ do
+      markGridFinal grid broker today NotScreened [readyMrc] `shouldBe` Left [SanctionsNotScreened]
+
+    it "lists the missing screening with the other reasons" $ do
+      markGridFinal grid broker today NotScreened [] `shouldBe` Left [SanctionsNotScreened, NothingSigned]
 
     it "returns every reason when it is refused" $ do
       markGridFinal grid broker today (PotentialMatch []) [] `shouldBe` Left [SanctionsMatchOpen, NothingSigned]

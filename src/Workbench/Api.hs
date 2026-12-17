@@ -21,11 +21,12 @@ module Workbench.Api
     ApiSettings (..)
   , defaultApiSettings
   , apiApplication
+  , apiApplicationWith
   , runApi
   , engineVersion
     -- * The endpoints as pure functions
   , Handler
-  , healthReply
+  , healthReplyFor
   , sovImportHandler
   , placementSignHandler
   , quoteCalculateHandler
@@ -90,6 +91,7 @@ import Workbench.Sov.Types
 import Workbench.Tax
 import Workbench.Validation (ValidationError (..))
 
+import Workbench.Api.Access (accessGate)
 import Workbench.Api.Gates (apiReplyHandler, changeAfterFinalHandler, finalCheckHandler)
 import Workbench.Api.Json
 import Workbench.Api.PostBind (endorseHandler)
@@ -106,6 +108,8 @@ data ApiSettings = ApiSettings
   , apiSettingsCorsOrigins :: Maybe [ByteString]
   -- ^ The web origins allowed to call the engine from a browser, such as
   -- @http://localhost:5173@. 'Nothing' allows any origin.
+  , apiSettingsAccessCode :: Maybe ByteString
+  -- ^ The shared access code. When set, every @/api/...@ route needs it.
   }
 
 -- | Port 8080 on this machine only, any web origin.
@@ -115,6 +119,7 @@ defaultApiSettings =
     { apiSettingsHost = "127.0.0.1"
     , apiSettingsPort = 8080
     , apiSettingsCorsOrigins = Nothing
+    , apiSettingsAccessCode = Nothing
     }
 
 -- | The version the health check reports.
@@ -124,16 +129,27 @@ engineVersion = "0.1.0.0"
 -- | Start the server and run until it is stopped.
 runApi :: ApiSettings -> IO ()
 runApi settings = do
-  application <- apiApplication (apiSettingsCorsOrigins settings)
+  application <- apiApplicationWith (apiSettingsCorsOrigins settings) (apiSettingsAccessCode settings)
   let warpSettings =
         setPort (apiSettingsPort settings) (setHost (fromString (apiSettingsHost settings)) defaultSettings)
   runSettings warpSettings application
 
 -- | The whole HTTP application, with browser access (CORS) switched on.
 apiApplication :: Maybe [ByteString] -> IO Application
-apiApplication origins = do
-  application <- scottyApp routes
-  pure (corsMiddleware origins application)
+apiApplication origins = apiApplicationWith origins Nothing
+
+-- | The same, with an access code in front of the @/api@ routes when one
+-- is given. The CORS layer is outermost, so a browser's preflight is
+-- answered before the code is asked for, and a refusal still carries the
+-- CORS headers the browser needs to read it.
+apiApplicationWith :: Maybe [ByteString] -> Maybe ByteString -> IO Application
+apiApplicationWith origins accessCode = do
+  application <- scottyApp (routes (accessCode /= Nothing))
+  let guarded =
+        case accessCode of
+          Just code -> accessGate code application
+          Nothing -> application
+  pure (corsMiddleware origins guarded)
 
 -- | Let the front end, running on another address, call the engine.
 corsMiddleware :: Maybe [ByteString] -> Middleware
@@ -144,15 +160,15 @@ corsMiddleware origins =
             simpleCorsResourcePolicy
               { corsOrigins = fmap (\listed -> (listed, False)) origins
               , corsMethods = ["GET", "POST", "OPTIONS"]
-              , corsRequestHeaders = ["Content-Type"]
+              , corsRequestHeaders = ["Content-Type", "X-Access-Code", "Authorization"]
               }
         )
     )
 
 -- | Every route the engine answers.
-routes :: ScottyM ()
-routes = do
-  get "/health" (json healthReply)
+routes :: Bool -> ScottyM ()
+routes authEnabled = do
+  get "/health" (json (healthReplyFor authEnabled))
   post "/api/sov/import" (respond sovImportHandler)
   post "/api/placement/sign" (respond placementSignHandler)
   post "/api/quote/calculate" (respond quoteCalculateHandler)
@@ -185,8 +201,10 @@ refusalReply code problems = do
   json (object ["ok" .= False, "errors" .= problems])
 
 -- | The reply to the health check.
-healthReply :: Value
-healthReply = okWith ["status" .= ("ok" :: Text), "engineVersion" .= engineVersion]
+-- It says whether an access code is switched on, never what the code is.
+healthReplyFor :: Bool -> Value
+healthReplyFor authEnabled =
+  okWith ["status" .= ("ok" :: Text), "engineVersion" .= engineVersion, "authEnabled" .= authEnabled]
 
 -- ---------------------------------------------------------------------------
 -- Reading requests
