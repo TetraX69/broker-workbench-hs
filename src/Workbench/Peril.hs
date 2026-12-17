@@ -54,6 +54,7 @@ module Workbench.Peril
     -- * A policy period
   , PolicyPeriodUse
   , startPolicyPeriod
+  , restorePolicyPeriodUse
   , aggregateUsed
   , aggregateRemaining
   , overallAggregateUsed
@@ -195,6 +196,24 @@ data PolicyPeriodUse = PolicyPeriodUse [(Peril, Money)] Money
 -- again, because nothing has been recovered yet.
 startPolicyPeriod :: PolicyPeriodUse
 startPolicyPeriod = PolicyPeriodUse [] zeroMoney
+
+-- | Rebuild the aggregates used so far in a policy period from figures held
+-- elsewhere (a stored claims ledger, or a client that sends back what the
+-- last claim returned). Nothing recovered can be negative. A peril listed
+-- twice has its amounts added together.
+restorePolicyPeriodUse :: [(Peril, Money)] -> Money -> Either PerilError PolicyPeriodUse
+restorePolicyPeriodUse perilsUsed overallUsed
+  | (_, negativeAmount) : _ <- filter ((< zeroMoney) . snd) perilsUsed = Left (LossCannotBeNegative negativeAmount)
+  | overallUsed < zeroMoney = Left (LossCannotBeNegative overallUsed)
+  | otherwise =
+      Right
+        ( PolicyPeriodUse
+            [ (peril, sumMoney [amount | (other, amount) <- perilsUsed, other == peril])
+            | peril <- allPerils
+            , peril `elem` map fst perilsUsed
+            ]
+            (roundToCents overallUsed)
+        )
 
 -- | Recovered so far against the peril's annual aggregate.
 aggregateUsed :: Peril -> PolicyPeriodUse -> Money

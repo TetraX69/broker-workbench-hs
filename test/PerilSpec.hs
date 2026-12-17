@@ -39,6 +39,7 @@ recover thisCover peril loss use = unwrap (recoverLoss thisCover peril (usd loss
 
 spec :: Spec
 spec = do
+  restoreSpec
   describe "perils" $ do
     it "covers AOP, Named Windstorm, Earthquake, Flood and Convective Storm" $ do
       length allPerils `shouldBe` 5
@@ -189,6 +190,25 @@ spec = do
       afterDeductible `shouldBe` usd 550000
       recoveryAmount (unwrap (recoverLoss smallSublimit PerilNamedWindstorm afterDeductible startPolicyPeriod)) `shouldBe` usd 400000
       recoveryLimitedBy result `shouldBe` LimitedByOccurrenceSublimit
+
+-- | A client can send back what earlier claims in the period already used.
+restoreSpec :: Spec
+restoreSpec =
+  describe "restoring a policy period's used aggregates" $ do
+    it "gives back what was used, per peril and overall" $ do
+      let restored = unwrap (restorePolicyPeriodUse [(PerilFlood, usd 300000), (PerilEarthquake, usd 50000)] (usd 350000))
+      aggregateUsed PerilFlood restored `shouldBe` usd 300000
+      aggregateUsed PerilEarthquake restored `shouldBe` usd 50000
+      aggregateUsed PerilNamedWindstorm restored `shouldBe` zeroMoney
+      overallAggregateUsed restored `shouldBe` usd 350000
+    it "adds up a peril that is listed twice" $ do
+      let restored = unwrap (restorePolicyPeriodUse [(PerilFlood, usd 100000), (PerilFlood, usd 25000)] zeroMoney)
+      aggregateUsed PerilFlood restored `shouldBe` usd 125000
+    it "equals a fresh period when nothing was used" $
+      unwrap (restorePolicyPeriodUse [] zeroMoney) `shouldBe` startPolicyPeriod
+    it "refuses a negative amount used" $ do
+      restorePolicyPeriodUse [(PerilFlood, usd (-1))] zeroMoney `shouldBe` Left (LossCannotBeNegative (usd (-1)))
+      restorePolicyPeriodUse [] (usd (-5)) `shouldBe` Left (LossCannotBeNegative (usd (-5)))
 
 isRight' :: Either a b -> Bool
 isRight' result = case result of

@@ -82,6 +82,8 @@ library
         Workbench.Sov.Types
         Workbench.Sov.Tiv
         Workbench.Sov.Import
+        Workbench.Api
+        Workbench.Api.Json
 
     -- Modules included in this library but not exported.
     -- other-modules:
@@ -92,12 +94,18 @@ library
     -- Other library packages from which modules are imported.
     build-depends:
         base ^>=4.20.2.0,
+        aeson,
         bytestring,
         containers,
         filepath,
+        http-types,
         scientific,
+        scotty,
         text,
-        time
+        time,
+        wai,
+        wai-cors,
+        warp
 
     -- Directories containing source files.
     hs-source-dirs:   src
@@ -112,6 +120,9 @@ executable broker-workbench-hs
     -- .hs or .lhs file containing the Main module.
     main-is:          Main.hs
 
+    -- The web server needs GHC's threaded runtime (for its timers).
+    ghc-options:      -threaded
+
     -- Modules included in this executable, other than Main.
     -- other-modules:
 
@@ -121,7 +132,8 @@ executable broker-workbench-hs
     -- Other library packages from which modules are imported.
     build-depends:
         base ^>=4.20.2.0,
-        broker-workbench-hs
+        broker-workbench-hs,
+        bytestring
 
     -- Directories containing source files.
     hs-source-dirs:   app
@@ -162,6 +174,7 @@ test-suite broker-workbench-hs-test
         ApiLinesSpec
         InsurerReplySpec
         QuoteInForceSpec
+        ApiSpec
         QuoteTotalSpec
         ClaimRecoverySpec
         MultiPerilSpec
@@ -195,7 +208,11 @@ test-suite broker-workbench-hs-test
         containers,
         directory,
         filepath,
+        aeson,
         hspec,
+        http-types,
         scientific,
         text,
-        time
+        time,
+        wai,
+        wai-extra
