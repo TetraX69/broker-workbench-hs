@@ -412,7 +412,12 @@ explainTax err =
     NoTaxComponents state -> "The schedule for " <> stateCodeText state <> " has no tax or fee lines."
     DuplicateTaxComponent state name ->
       "The schedule for " <> stateCodeText state <> " has two lines called " <> name <> "."
-    DuplicateStateRule state -> "The tax table has two schedules for " <> stateCodeText state <> "."
+    DuplicateStateRule state day ->
+      "The tax table has two schedules for " <> stateCodeText state <> " starting on " <> T.pack (show day) <> ". Keep one."
+    ScheduleEndsBeforeItStarts state from to ->
+      "The " <> stateCodeText state <> " schedule starting " <> T.pack (show from) <> " ends on " <> T.pack (show to) <> ", before it starts."
+    NoScheduleInForce state day ->
+      "There is no " <> stateCodeText state <> " surplus lines tax schedule in force on " <> T.pack (show day) <> ". Add a schedule that covers that date before pricing this placement."
     TaxableFeesCannotBeNegative amount ->
       "Taxable fees cannot be negative, but they are " <> renderMoney amount <> "."
 

@@ -55,7 +55,7 @@ mixedFees =
   ]
 
 floridaTreatment :: TaxTreatment
-floridaTreatment = SurplusLinesTaxed defaultTaxTable (PlacementTaxState (unwrap (mkStateCode "FL")) Nothing)
+floridaTreatment = SurplusLinesTaxed defaultTaxTable (PlacementTaxState (unwrap (mkStateCode "FL")) Nothing) (fromGregorian 2026 1 1)
 
 headerFor :: Text -> Remuneration -> PlacementHeader
 headerFor insured remuneration =

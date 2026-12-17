@@ -72,6 +72,8 @@ clientGolden =
     , "| FSLSO stamping fee | Premium plus taxable fees | $1,508,000.00 | 0.06% | $904.80 |"
     , "| **Total taxes and stamping fees** |  |  |  | **$75,400.00** |"
     , ""
+    , "_Rates are from the FL schedule in force from 2024-01-01, applied as at 2026-01-01._"
+    , ""
     , "## Amount payable by the insured"
     , ""
     , "| Item | Amount |"

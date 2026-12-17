@@ -160,8 +160,25 @@ spec = do
               , TaxProblem (TaxRateOutOfRange "Levy" (Percent 101))
               , TaxProblem TaxComponentNameMissing
               , TaxProblem (TaxableFeesCannotBeNegative (Money (-1)))
+              , TaxProblem (DuplicateStateRule floridaState (fromGregorian 2025 7 1))
+              , TaxProblem (ScheduleEndsBeforeItStarts floridaState (fromGregorian 2025 7 1) (fromGregorian 2025 6 30))
+              , TaxProblem (NoScheduleInForce floridaState (fromGregorian 2023 12 31))
               ]
       all (not . T.null) texts `shouldBe` True
+
+    it "names the state and the date when no tax schedule is in force" $ do
+      let text = explain (TaxProblem (NoScheduleInForce floridaState (fromGregorian 2023 12 31)))
+      text `shouldSatisfy` T.isInfixOf "FL"
+      text `shouldSatisfy` T.isInfixOf "2023-12-31"
+
+    it "names the state and the day of a duplicate schedule version" $ do
+      let text = explain (TaxProblem (DuplicateStateRule floridaState (fromGregorian 2025 7 1)))
+      text `shouldSatisfy` T.isInfixOf "FL"
+      text `shouldSatisfy` T.isInfixOf "2025-07-01"
+
+    it "says when a schedule ends before it starts" $ do
+      explain (TaxProblem (ScheduleEndsBeforeItStarts floridaState (fromGregorian 2025 7 1) (fromGregorian 2025 6 30)))
+        `shouldSatisfy` T.isInfixOf "before it starts"
 
     it "tells the broker to add a state that is missing from the tax table" $ do
       case mkStateCode "WA" of
@@ -278,3 +295,7 @@ spec = do
 
     it "treats a claim refusal as blocking" $ do
       isBlocking (ClaimProblem (PolicyPeriodBackwards (fromGregorian 2026 1 1) (fromGregorian 2025 1 1))) `shouldBe` True
+
+-- | A valid state code for the tax messages.
+floridaState :: StateCode
+floridaState = either (const (error "FL is a valid state code")) id (mkStateCode "FL")

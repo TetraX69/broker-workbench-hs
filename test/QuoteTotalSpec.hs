@@ -11,6 +11,7 @@
 module QuoteTotalSpec (spec) where
 
 import Data.Text (Text)
+import Data.Time (Day, fromGregorian)
 import Test.Hspec
 import TestHelpers (unwrap)
 import Workbench.Currency
@@ -45,9 +46,13 @@ mrcs =
 state :: Text -> StateCode
 state code = unwrap (mkStateCode code)
 
+-- | The policy inception date the tax schedule is chosen for.
+inception :: Day
+inception = fromGregorian 2026 1 1
+
 -- | The tax table, with the insured based in the given state.
 taxedIn :: Text -> TaxTreatment
-taxedIn code = SurplusLinesTaxed defaultTaxTable (PlacementTaxState (state code) Nothing)
+taxedIn code = SurplusLinesTaxed defaultTaxTable (PlacementTaxState (state code) Nothing) inception
 
 -- | A fee payable to the broker.
 fee :: Text -> Integer -> Bool -> QuoteFee
@@ -111,9 +116,46 @@ spec = do
     it "files the tax in the state of filing" $ do
       fmap taxStatementState (quoteTaxStatement summary) `shouldBe` Just (state "FL")
 
+  describe "the schedule in force at inception" $ do
+    -- Florida's stamping fee goes from 0.06% to 0.10% on 1 July 2025.
+    let newStamp = unwrap (mkTaxComponent "FSLSO stamping fee" KindStampingFee PremiumPlusFees (Percent 0.10))
+        newTax = unwrap (mkTaxComponent "Florida surplus lines tax" KindSurplusLinesTax PremiumPlusFees (Percent 4.94))
+        changeDay = fromGregorian 2025 7 1
+        july2025 = unwrap (mkStateTaxRule (state "FL") changeDay Nothing [newTax, newStamp])
+        table = setStateRule july2025 defaultTaxTable
+        incepting day = SurplusLinesTaxed table (PlacementTaxState (state "FL") Nothing) day
+        taxLines day = maybe [] taxStatementLines (quoteTaxStatement (quote RemunerationBrokerage (incepting day) []))
+
+    it "gives a policy incepting the day before the change the old stamping fee" $ do
+      -- 1,500,000 premium: 4.94% = 74,100.00; 0.06% = 900.00.
+      map taxLineAmount (taxLines (fromGregorian 2025 6 30)) `shouldBe` [usd 74100, usd 900]
+
+    it "gives a policy incepting on the change day the new stamping fee" $ do
+      -- 0.10% of 1,500,000 = 1,500.00.
+      map taxLineAmount (taxLines changeDay) `shouldBe` [usd 74100, usd 1500]
+      map taxLineAmount (taxLines (fromGregorian 2026 1 1)) `shouldBe` [usd 74100, usd 1500]
+
+    it "still reconciles to the cent on either schedule" $ do
+      quoteReconciles (quote RemunerationBrokerage (incepting (fromGregorian 2025 6 30)) fees) `shouldBe` True
+      quoteReconciles (quote RemunerationBrokerage (incepting changeDay) fees) `shouldBe` True
+
+    it "records which schedule was used on the tax statement" $ do
+      let statement day = quoteTaxStatement (quote RemunerationBrokerage (incepting day) [])
+      fmap taxStatementScheduleEffectiveFrom (statement (fromGregorian 2025 6 30)) `shouldBe` Just (fromGregorian 2024 1 1)
+      fmap taxStatementScheduleEffectiveFrom (statement changeDay) `shouldBe` Just changeDay
+      fmap taxStatementApplicableDate (statement changeDay) `shouldBe` Just changeDay
+
+    it "refuses an inception date before the state's earliest schedule, naming the state and date" $ do
+      let early = fromGregorian 2023 12 31
+      buildQuote (mkQuoteInput mrcs [] RemunerationBrokerage (incepting early))
+        `shouldSatisfy` isLeftWith (QuoteTaxProblem (NoScheduleInForce (state "FL") early))
+
+    it "does not ask an admitted placement for any date" $ do
+      quoteTaxStatement (quote RemunerationBrokerage NoSurplusLinesTax []) `shouldBe` Nothing
+
   describe "the state of filing" $ do
     it "uses the override when the placement has one" $ do
-      let treatment = SurplusLinesTaxed defaultTaxTable (PlacementTaxState (state "TX") (Just (state "FL")))
+      let treatment = SurplusLinesTaxed defaultTaxTable (PlacementTaxState (state "TX") (Just (state "FL"))) inception
           summary = quote RemunerationBrokerage treatment []
       fmap taxStatementState (quoteTaxStatement summary) `shouldBe` Just (state "FL")
       quoteTotalTaxes summary `shouldBe` usd 75000

@@ -32,9 +32,20 @@
 -- in a 'StateTaxRule' with 'mkStateTaxRule'
 -- and call 'setStateRule'. Nothing in 'calculateTaxes' names a state.
 --
+-- __Effective dates.__ A state changes its rates from time to time, so a
+-- state's schedule is kept as dated versions. Each version says the day it
+-- starts ('stateRuleEffectiveFrom') and, optionally, the last day it applies
+-- ('stateRuleEffectiveTo'). A placement is taxed on the schedule in force on
+-- its __applicable date__, normally the policy inception date, which also
+-- governs mid-term endorsements. A policy incepting the day before a rate
+-- change keeps the old rate for its whole term; one incepting on the change
+-- day gets the new rate. A date before a state's earliest version is refused
+-- rather than quietly given a later rate.
+--
 -- The seed rates in 'defaultTaxTable' are the figures supplied by the
--- broker. They carry no effective dates, so check them against each state
--- before relying on them for a live placement.
+-- broker, dated from 1 January 2024 as a starting point. Check them against
+-- each state, and add dated versions as states change, before relying on them
+-- for a live placement.
 module Workbench.Tax
   ( -- * States
     StateCode
@@ -52,6 +63,8 @@ module Workbench.Tax
   , mkTaxComponent
   , StateTaxRule
   , stateRuleState
+  , stateRuleEffectiveFrom
+  , stateRuleEffectiveTo
   , stateRuleComponents
   , mkStateTaxRule
     -- * The table
@@ -60,6 +73,7 @@ module Workbench.Tax
   , defaultTaxTable
   , taxTableRules
   , taxTableStates
+  , taxTableVersions
   , lookupStateRule
   , setStateRule
   , removeStateRule
@@ -75,8 +89,11 @@ module Workbench.Tax
   ) where
 
 import Data.Char (isAsciiUpper)
+import Data.List (sortOn)
+import Data.Ord (Down (..))
 import Data.Text (Text)
 import qualified Data.Text as T
+import Data.Time (Day, fromGregorian)
 import Workbench.Money
 
 -- | A two-letter US state code such as @FL@. Built only with 'mkStateCode'.
@@ -153,9 +170,12 @@ mkTaxComponent name kind basis rate
   | percentPoints rate < 0 || percentPoints rate > 100 = Left (TaxRateOutOfRange name rate)
   | otherwise = Right (TaxComponent (T.strip name) kind basis rate)
 
--- | Everything one state charges. Built only with 'mkStateTaxRule'.
+-- | Everything one state charges during one period of time. Built only with
+-- 'mkStateTaxRule'. A state has one of these for each rate change it has had.
 data StateTaxRule = StateTaxRule
   { stateRuleStoredState :: StateCode
+  , stateRuleStoredEffectiveFrom :: Day
+  , stateRuleStoredEffectiveTo :: Maybe Day
   , stateRuleStoredComponents :: [TaxComponent]
   }
   deriving (Eq, Show)
@@ -164,65 +184,107 @@ data StateTaxRule = StateTaxRule
 stateRuleState :: StateTaxRule -> StateCode
 stateRuleState = stateRuleStoredState
 
+-- | The first day this schedule applies.
+stateRuleEffectiveFrom :: StateTaxRule -> Day
+stateRuleEffectiveFrom = stateRuleStoredEffectiveFrom
+
+-- | The last day this schedule applies (that day included), if it is known.
+-- Without one, the schedule applies until a later version takes over.
+stateRuleEffectiveTo :: StateTaxRule -> Maybe Day
+stateRuleEffectiveTo = stateRuleStoredEffectiveTo
+
 -- | The state's tax and fee lines, in invoice order.
 stateRuleComponents :: StateTaxRule -> [TaxComponent]
 stateRuleComponents = stateRuleStoredComponents
 
--- | Build a state's rule. It needs at least one line, and no two lines may
+-- | Build one dated version of a state's rule. It needs the day it starts,
+-- optionally the last day it applies (one-day schedules are allowed, but not
+-- one that ends before it starts), at least one line, and no two lines may
 -- share a name.
-mkStateTaxRule :: StateCode -> [TaxComponent] -> Either TaxError StateTaxRule
-mkStateTaxRule state components
+mkStateTaxRule :: StateCode -> Day -> Maybe Day -> [TaxComponent] -> Either TaxError StateTaxRule
+mkStateTaxRule state effectiveFrom effectiveTo components
   | null components = Left (NoTaxComponents state)
+  | Just lastDay <- effectiveTo, lastDay < effectiveFrom = Left (ScheduleEndsBeforeItStarts state effectiveFrom lastDay)
   | otherwise =
       let names = map taxComponentName components
        in case [name | (index, name) <- zip [0 :: Int ..] names, name `elem` take index names] of
             (repeated : _) -> Left (DuplicateTaxComponent state repeated)
-            [] -> Right (StateTaxRule state components)
+            [] -> Right (StateTaxRule state effectiveFrom effectiveTo components)
 
--- | The states the workbench knows how to tax. Plain data, so a state can be
--- added or changed without touching the arithmetic.
+-- | The states the workbench knows how to tax, with every dated version of
+-- each. Plain data, so a state can be added or changed without touching the
+-- arithmetic.
 newtype TaxTable = TaxTable [StateTaxRule]
   deriving (Eq, Show)
 
--- | Build a table. A state may appear only once.
+-- | The state and start day that identify one version.
+versionKey :: StateTaxRule -> (StateCode, Day)
+versionKey rule = (stateRuleState rule, stateRuleEffectiveFrom rule)
+
+-- | Build a table. A state may have many versions, but only one starting on
+-- any given day.
 mkTaxTable :: [StateTaxRule] -> Either TaxError TaxTable
 mkTaxTable rules =
-  let states = map stateRuleState rules
-   in case [state | (index, state) <- zip [0 :: Int ..] states, state `elem` take index states] of
-        (repeated : _) -> Left (DuplicateStateRule repeated)
+  let keys = map versionKey rules
+   in case [key | (index, key) <- zip [0 :: Int ..] keys, key `elem` take index keys] of
+        ((state, day) : _) -> Left (DuplicateStateRule state day)
         [] -> Right (TaxTable rules)
 
--- | The rules in the table.
+-- | Every version in the table.
 taxTableRules :: TaxTable -> [StateTaxRule]
 taxTableRules (TaxTable rules) = rules
 
--- | The states in the table.
+-- | The states in the table, each once, in the order they first appear.
 taxTableStates :: TaxTable -> [StateCode]
-taxTableStates table = map stateRuleState (taxTableRules table)
+taxTableStates table = keepFirsts (map stateRuleState (taxTableRules table))
+  where
+    keepFirsts :: [StateCode] -> [StateCode]
+    keepFirsts states = [state | (index, state) <- zip [0 :: Int ..] states, state `notElem` take index states]
 
--- | The rule for a state.
-lookupStateRule :: TaxTable -> StateCode -> Either TaxError StateTaxRule
-lookupStateRule table state =
-  case [rule | rule <- taxTableRules table, stateRuleState rule == state] of
-    (found : _) -> Right found
+-- | The versions of one state, newest start day first.
+taxTableVersions :: TaxTable -> StateCode -> [StateTaxRule]
+taxTableVersions table state =
+  sortOn (Down . stateRuleEffectiveFrom) [rule | rule <- taxTableRules table, stateRuleState rule == state]
+
+-- | The schedule in force for a state on a day: the version that started
+-- most recently on or before that day. It is refused if the state is not in
+-- the table, if the day is before the state's first version, or if that
+-- version has an end day that has already passed.
+lookupStateRule :: TaxTable -> StateCode -> Day -> Either TaxError StateTaxRule
+lookupStateRule table state day =
+  case taxTableVersions table state of
     [] -> Left (StateNotInTable state)
+    versions ->
+      case [rule | rule <- versions, stateRuleEffectiveFrom rule <= day] of
+        [] -> Left (NoScheduleInForce state day)
+        (latest : _) ->
+          case stateRuleEffectiveTo latest of
+            Just lastDay | day > lastDay -> Left (NoScheduleInForce state day)
+            _ -> Right latest
 
--- | Add a state, or replace its rule if the table already has it.
+-- | Add a version, or replace the version of the same state that starts on
+-- the same day.
 setStateRule :: StateTaxRule -> TaxTable -> TaxTable
 setStateRule rule (TaxTable rules) =
-  let state = stateRuleState rule
-   in if any (\existing -> stateRuleState existing == state) rules
-        then TaxTable [if stateRuleState existing == state then rule else existing | existing <- rules]
+  let key = versionKey rule
+   in if any (\existing -> versionKey existing == key) rules
+        then TaxTable [if versionKey existing == key then rule else existing | existing <- rules]
         else TaxTable (rules ++ [rule])
 
--- | Take a state out of the table.
+-- | Take a state, with all of its versions, out of the table.
 removeStateRule :: StateCode -> TaxTable -> TaxTable
 removeStateRule state (TaxTable rules) =
   TaxTable [rule | rule <- rules, stateRuleState rule /= state]
 
--- | The starting table: FL, TX, CA, NY and IL, as supplied by the broker.
--- Every line taxes the gross placed premium plus taxable fees, except the
--- Illinois Fire Marshal tax, which is charged on premium only.
+-- | The day the seed schedules start. A starting point, not a statement of
+-- when any state set its rates.
+seedEffectiveFrom :: Day
+seedEffectiveFrom = fromGregorian 2024 1 1
+
+-- | The starting table: FL, TX, CA, NY and IL, as supplied by the broker, each
+-- one version starting on 'seedEffectiveFrom'. Every line taxes the gross
+-- placed premium plus taxable fees, except the Illinois Fire Marshal tax,
+-- which is charged on premium only.
 defaultTaxTable :: TaxTable
 defaultTaxTable =
   TaxTable
@@ -242,6 +304,8 @@ defaultTaxTable =
     seed code components =
       StateTaxRule
         (StateCode code)
+        seedEffectiveFrom
+        Nothing
         [TaxComponent name kind basis rate | (name, kind, basis, rate) <- components]
 
 -- | The state facts of one placement that decide where tax is filed.
@@ -276,6 +340,10 @@ data TaxLineItem = TaxLineItem
 -- | The taxes and fees of a placement, filed in one state.
 data TaxStatement = TaxStatement
   { taxStatementState :: StateCode
+  , taxStatementApplicableDate :: Day
+  -- ^ The day the schedule was chosen for: normally the policy inception.
+  , taxStatementScheduleEffectiveFrom :: Day
+  -- ^ The start day of the schedule version that was applied.
   , taxStatementGrossPremium :: Money
   -- ^ The gross placed premium the taxes were worked on.
   , taxStatementTaxableFees :: Money
@@ -290,17 +358,20 @@ data TaxStatement = TaxStatement
 --
 -- The premium is the gross placed premium, before taxes, fees and
 -- commission. The fees are the taxable broker and policy fees; each line
--- counts them only if its own basis is 'PremiumPlusFees'.
-calculateTaxes :: TaxTable -> PlacementTaxState -> Money -> Money -> Either TaxError TaxStatement
-calculateTaxes table placement grossPlacedPremium taxableFees
+-- counts them only if its own basis is 'PremiumPlusFees'. The day picks the
+-- schedule version: use the policy inception date.
+calculateTaxes :: TaxTable -> PlacementTaxState -> Day -> Money -> Money -> Either TaxError TaxStatement
+calculateTaxes table placement applicableDate grossPlacedPremium taxableFees
   | taxableFees < zeroMoney = Left (TaxableFeesCannotBeNegative taxableFees)
   | otherwise = do
       let filingState = stateOfFiling placement
-      rule <- lookupStateRule table filingState
+      rule <- lookupStateRule table filingState applicableDate
       let items = map lineFor (stateRuleComponents rule)
       Right
         TaxStatement
           { taxStatementState = filingState
+          , taxStatementApplicableDate = applicableDate
+          , taxStatementScheduleEffectiveFrom = stateRuleEffectiveFrom rule
           , taxStatementGrossPremium = grossPlacedPremium
           , taxStatementTaxableFees = taxableFees
           , taxStatementLines = items
@@ -331,6 +402,11 @@ data TaxError
   | TaxComponentNameMissing
   | NoTaxComponents StateCode
   | DuplicateTaxComponent StateCode Text
-  | DuplicateStateRule StateCode
+  | DuplicateStateRule StateCode Day
+  -- ^ Two versions of a state's schedule start on the same day.
+  | ScheduleEndsBeforeItStarts StateCode Day Day
+  -- ^ The state, the start day and the (earlier) end day.
+  | NoScheduleInForce StateCode Day
+  -- ^ The state has schedules, but none covers this day.
   | TaxableFeesCannotBeNegative Money
   deriving (Eq, Show)

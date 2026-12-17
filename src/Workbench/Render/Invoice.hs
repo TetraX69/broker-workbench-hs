@@ -332,15 +332,35 @@ taxesSection :: QuoteSummary -> Currency -> InvoiceSection
 taxesSection summary currency =
   InvoiceSection
     "Surplus lines taxes and stamping fees"
-    [ case quoteTaxStatement summary of
+    ( [ case quoteTaxStatement summary of
         Nothing -> BlockNote "No surplus lines tax or stamping fee applies to this placement."
         Just statement ->
           BlockTable
             [textCell "Item", textCell "Worked on", numberCell "Taxable base", numberCell "Rate", numberCell "Amount"]
             [taxRow item | item <- taxStatementLines statement]
             (Just [textCell "Total taxes and stamping fees", textCell "", textCell "", textCell "", numberCell (formatMoney currency (quoteTotalTaxes summary))])
-    ]
+      ]
+        ++ scheduleNote
+    )
   where
+    -- Which dated schedule the rates came from, so a reader can see that the
+    -- inception date, not today's date, chose the rates.
+    scheduleNote :: [InvoiceBlock]
+    scheduleNote =
+      case quoteTaxStatement summary of
+        Nothing -> []
+        Just statement ->
+          [ BlockNote
+              ( "Rates are from the "
+                  <> stateCodeText (taxStatementState statement)
+                  <> " schedule in force from "
+                  <> T.pack (show (taxStatementScheduleEffectiveFrom statement))
+                  <> ", applied as at "
+                  <> T.pack (show (taxStatementApplicableDate statement))
+                  <> "."
+              )
+          ]
+
     taxRow :: TaxLineItem -> [InvoiceCell]
     taxRow item =
       [ textCell (taxLineName item)

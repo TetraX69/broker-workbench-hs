@@ -88,6 +88,7 @@ module Workbench.QuoteTotal
 import Data.List (nub)
 import Data.Text (Text)
 import qualified Data.Text as T
+import Data.Time (Day)
 import Workbench.Currency
 import Workbench.Identifiers
 import Workbench.Money
@@ -179,8 +180,9 @@ tidyFeePayee feeName payee =
 
 -- | Whether surplus lines tax applies.
 data TaxTreatment
-  = SurplusLinesTaxed TaxTable PlacementTaxState
-  -- ^ A non-admitted placement: tax and stamping fees by the state of filing.
+  = SurplusLinesTaxed TaxTable PlacementTaxState Day
+  -- ^ A non-admitted placement: tax and stamping fees by the state of filing,
+  -- on the schedule in force on the given day (the policy inception date).
   | NoSurplusLinesTax
   -- ^ An admitted placement: no surplus lines tax or stamping fee.
 
@@ -411,8 +413,8 @@ taxStatementFor :: TaxTreatment -> Money -> Money -> Either QuoteError (Maybe Ta
 taxStatementFor treatment grossPremium taxableFees =
   case treatment of
     NoSurplusLinesTax -> Right Nothing
-    SurplusLinesTaxed table placementState ->
-      case calculateTaxes table placementState grossPremium taxableFees of
+    SurplusLinesTaxed table placementState applicableDate ->
+      case calculateTaxes table placementState applicableDate grossPremium taxableFees of
         Left problem -> Left (QuoteTaxProblem problem)
         Right statement -> Right (Just statement)
 
