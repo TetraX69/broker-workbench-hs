@@ -180,6 +180,23 @@ explainLine err =
     LineIsNotActive _ -> "This line is not active (not taken up, declined or replaced), so it cannot be changed this way."
     IndicationCannotBeSigned -> "An indication cannot be signed."
     ShareOutOfRange inner -> explainMoney inner
+    ApiTermsLocked term ->
+      "This line was quoted by the insurer's API, so its " <> lockedTermName term
+        <> " is locked. Only the insurer can change it, with a new quote. You can still change the line's status (firm, indication, not taken up) and sign it."
+    ApiFirmNeedsConfirmation ->
+      "This API line is an indication. To take it back to firm, confirm that the insurer's agreement was received and add a note saying so."
+    FirmConfirmationNeedsNote -> "Add a note saying how the insurer's agreement was received before taking this line back to firm."
+    LineIsAlreadyFirm -> "This line is already firm."
+
+-- | The name of a locked term, in the words a broker uses.
+lockedTermName :: LockedTerm -> Text
+lockedTermName term =
+  case term of
+    LockedWritten -> "written share"
+    LockedRole -> "role (Lead or Follow)"
+    LockedBrokerage -> "brokerage"
+    LockedPremium -> "premium"
+    LockedValidUntil -> "valid-until date"
 
 explainSigning :: SigningError -> Text
 explainSigning err =

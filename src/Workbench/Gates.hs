@@ -487,6 +487,10 @@ data LineEdit
   | EditSigned Percent
   -- ^ A signed share typed by hand.
   | EditFirmness Firmness
+  | MarkNotTakenUp
+  -- ^ The carrier gets no firm order: NTU. Its signed share is cleared.
+  | ConfirmFirm Text
+  -- ^ Take an indication back to firm, with the note that says the insurer agreed.
   | EditValidUntil (Maybe Day)
   deriving (Eq, Show)
 
@@ -734,7 +738,12 @@ applyEdit today edit line =
     EditWritten share -> setWritten share line
     EditSigned share -> signByHand today share line
     EditFirmness firmness -> setFirmness firmness line
-    EditValidUntil validUntil -> Right (setValidUntil validUntil line)
+    MarkNotTakenUp ->
+      if isActiveLine line
+        then Right (markNotTakenUp line)
+        else Left (LineIsNotActive (lineStatus line))
+    ConfirmFirm note -> confirmFirm note line
+    EditValidUntil validUntil -> setValidUntil validUntil line
 
 -- | Name the line in a refusal.
 refuseWith :: Int -> Either LineError a -> Either GateBlock a

@@ -164,7 +164,7 @@ spec = do
       changedFlagReason (changedMrcFlag result) `shouldBe` "Beta withdrew"
 
     it "does not let a quote past its valid-until date be signed by hand" $ do
-      let lapsed = setValidUntil (Just (fromGregorian 2026 12 1)) (writtenLine "Gamma" 30)
+      let lapsed = unwrap (setValidUntil (Just (fromGregorian 2026 12 1)) (writtenLine "Gamma" 30))
       let withLapsed = finalContext {changeContextMrc = (changeContextMrc finalContext) {gridMrcLines = [signedLine "Alpha" 60, signedLine "Beta" 40, lapsed]}}
       changeLinesAfterFinal grid broker withLapsed reason [EditLine 2 (EditSigned (Percent 30))]
         `shouldBe` Left (LineChangeRefused 2 (CannotSign (ValidityLapsed (fromGregorian 2026 12 1))))

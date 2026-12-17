@@ -14,16 +14,29 @@
 --
 -- Brokerage and premium belong to the MRC, not to the line: a Follow line
 -- uses the premium and brokerage of its Lead (see "Workbench.Pricing").
+--
+-- A line arrives by one of two channels. A /typed/ line is keyed in by the
+-- broker, who can change any of its terms. An /API/ line is the insurer's own
+-- reply to a quote request (spec 5.14): its commercial terms (written share,
+-- role, brokerage, premium, valid-until date) are the insurer's, so they are
+-- locked. The broker can still change its status (firm, indication, NTU) and
+-- sign it up to the written share. A change to the terms comes only from the
+-- insurer, as a new reply.
 module Workbench.Line
   ( -- * Lines
     LineRole (..)
   , Firmness (..)
   , LineStatus (..)
+  , LineChannel (..)
+  , LockedTerm (..)
   , Line
   , LineError (..)
   , NoSignReason (..)
     -- * Building and reading
   , mkLine
+  , mkApiLine
+  , lineChannel
+  , lineFirmConfirmation
   , lineMarket
   , lineRole
   , lineWritten
@@ -41,6 +54,8 @@ module Workbench.Line
   , markNotTakenUp
   , markReplaced
   , setFirmness
+  , confirmFirm
+  , refuseApiTermChange
   , setValidUntil
   , noSignReason
   ) where
@@ -73,6 +88,24 @@ data LineStatus
   | StatusReplaced
   deriving (Eq, Show)
 
+-- | How a line arrived: keyed in by the broker, or returned by the insurer's
+-- API (spec 5.14).
+data LineChannel
+  = ChannelTyped
+  | ChannelApi
+  deriving (Eq, Show)
+
+-- | A commercial term of a line or its MRC that the insurer owns on an API
+-- line. Brokerage and premium sit on the MRC, not on the line; they are named
+-- here so a change to them can be refused for an API line by the same rule.
+data LockedTerm
+  = LockedWritten
+  | LockedRole
+  | LockedBrokerage
+  | LockedPremium
+  | LockedValidUntil
+  deriving (Eq, Show)
+
 -- | One market line. Fields are private; see the module header.
 data Line = Line
   { lineStoredMarket :: Text
@@ -83,6 +116,9 @@ data Line = Line
   , lineStoredFirmness :: Firmness
   , lineStoredValidUntil :: Maybe Day
   , lineStoredStatus :: LineStatus
+  , lineStoredChannel :: LineChannel
+  , lineStoredFirmConfirmation :: Maybe Text
+  -- ^ The note recorded when an indication went back to firm.
   }
   deriving (Eq, Show)
 
@@ -98,6 +134,12 @@ data LineError
   | LineIsNotActive LineStatus
   | IndicationCannotBeSigned
   | ShareOutOfRange MoneyError
+  | ApiTermsLocked LockedTerm
+  -- ^ The insurer quoted this line by API and owns the term.
+  | ApiFirmNeedsConfirmation
+  -- ^ An API indication goes back to firm only with a confirmation note.
+  | FirmConfirmationNeedsNote
+  | LineIsAlreadyFirm
   deriving (Eq, Show)
 
 -- | Why a line cannot be signed.
@@ -124,7 +166,25 @@ mkLine market role written
           , lineStoredFirmness = FirmLine
           , lineStoredValidUntil = Nothing
           , lineStoredStatus = StatusWritten
+          , lineStoredChannel = ChannelTyped
+          , lineStoredFirmConfirmation = Nothing
           }
+
+-- | A line as the insurer's API returned it: firm by default, with the
+-- date the quote stops being valid. Its terms are locked (see the module
+-- header). The channel can only be set here, never by an edit.
+mkApiLine :: Text -> LineRole -> Percent -> Day -> Either LineError Line
+mkApiLine market role written validUntil = do
+  line <- mkLine market role written
+  Right line {lineStoredChannel = ChannelApi, lineStoredValidUntil = Just validUntil}
+
+-- | The channel the line arrived by.
+lineChannel :: Line -> LineChannel
+lineChannel = lineStoredChannel
+
+-- | The note recorded when the line went from indication back to firm.
+lineFirmConfirmation :: Line -> Maybe Text
+lineFirmConfirmation = lineStoredFirmConfirmation
 
 -- | The insurer, by name.
 lineMarket :: Line -> Text
@@ -173,6 +233,7 @@ requireActive line =
 -- cannot go below the signed share: decrease the signed share first.
 setWritten :: Percent -> Line -> Either LineError Line
 setWritten written line = do
+  refuseApiTermChange LockedWritten line
   requireActive line
   if percentPoints written <= 0
     then Left (WrittenMustBeMoreThanZero written)
@@ -246,16 +307,41 @@ markReplaced line =
     }
 
 -- | Mark a quote firm or an indication. A line that already has a signed
--- share cannot become an indication.
+-- share cannot become an indication. An API line that is an indication goes
+-- back to firm only through 'confirmFirm', which needs a note; a typed line
+-- moves freely.
 setFirmness :: Firmness -> Line -> Either LineError Line
-setFirmness firmness line =
-  if firmness == IndicationOnly && percentPoints (lineSigned line) > 0
-    then Left IndicationCannotBeSigned
-    else Right line {lineStoredFirmness = firmness}
+setFirmness firmness line
+  | firmness == IndicationOnly && percentPoints (lineSigned line) > 0 = Left IndicationCannotBeSigned
+  | firmness == FirmLine && lineChannel line == ChannelApi && lineFirmness line == IndicationOnly = Left ApiFirmNeedsConfirmation
+  | otherwise = Right line {lineStoredFirmness = firmness}
 
--- | Set or clear the date the quote stops being valid.
-setValidUntil :: Maybe Day -> Line -> Line
-setValidUntil validUntil line = line {lineStoredValidUntil = validUntil}
+-- | Take an indication back to firm, recording who-said-so as a note (spec
+-- 5.14.5: the broker confirms the insurer's agreement was received). The note
+-- must say something once trimmed. Refused on a line that is already firm.
+-- The terms of an API line stay locked.
+confirmFirm :: Text -> Line -> Either LineError Line
+confirmFirm note line
+  | T.null (T.strip note) = Left FirmConfirmationNeedsNote
+  | lineFirmness line == FirmLine = Left LineIsAlreadyFirm
+  | otherwise =
+      Right line {lineStoredFirmness = FirmLine, lineStoredFirmConfirmation = Just (T.strip note)}
+
+-- | Refuse a change to a commercial term when the line came by API. A typed
+-- line passes. Used by the line functions that change a term, and by whatever
+-- changes the MRC's brokerage or premium on behalf of a line.
+refuseApiTermChange :: LockedTerm -> Line -> Either LineError ()
+refuseApiTermChange term line =
+  case lineChannel line of
+    ChannelApi -> Left (ApiTermsLocked term)
+    ChannelTyped -> Right ()
+
+-- | Set or clear the date the quote stops being valid. Locked on an API line:
+-- a new date comes only from the insurer's new reply.
+setValidUntil :: Maybe Day -> Line -> Either LineError Line
+setValidUntil validUntil line = do
+  refuseApiTermChange LockedValidUntil line
+  Right line {lineStoredValidUntil = validUntil}
 
 -- | Why this line cannot be signed today, if it cannot: it is an indication,
 -- or its validity date is before today. (A quote valid until today can still

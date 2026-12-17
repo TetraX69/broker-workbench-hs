@@ -62,7 +62,7 @@ spec = do
       indicationTotal today marketLines `shouldBe` Percent 25
 
     it "sets a lapsed quote apart from capacity" $ do
-      let lapsed = setValidUntil (Just (fromGregorian 2026 12 1)) (written "B" 25)
+      let lapsed = unwrap (setValidUntil (Just (fromGregorian 2026 12 1)) (written "B" 25))
       capacitySecured today [written "A" 50, lapsed] `shouldBe` Percent 50
       indicationTotal today [written "A" 50, lapsed] `shouldBe` Percent 25
 
@@ -114,13 +114,13 @@ spec = do
 
     it "does not sign an indication, or a lapsed quote" $ do
       let indication = unwrap (setFirmness IndicationOnly (written "B" 50))
-          lapsed = setValidUntil (Just (fromGregorian 2026 12 1)) (written "C" 50)
+          lapsed = unwrap (setValidUntil (Just (fromGregorian 2026 12 1)) (written "C" 50))
           signed = unwrap (signProRata today (order 100) [written "A" 50, indication, lapsed])
       signedOf signed `shouldBe` [Percent 50, Percent 0, Percent 0]
 
     it "clears an earlier signed share on a line that can no longer be signed" $ do
       let first = unwrap (signProRata today (order 100) [written "A" 50, written "B" 50])
-          later = setValidUntil (Just (fromGregorian 2026 12 1)) (first !! 1)
+          later = unwrap (setValidUntil (Just (fromGregorian 2026 12 1)) (first !! 1))
           again = unwrap (signProRata today (order 100) (take 1 first ++ [later]))
       signedOf again `shouldBe` [Percent 50, Percent 0]
       lineStatus (again !! 1) `shouldBe` StatusWritten

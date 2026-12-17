@@ -96,16 +96,16 @@ spec = do
       setSignedShare False (shareOf 10) indication `shouldBe` Left IndicationCannotBeSigned
 
     it "cannot be signed after its validity date" $ do
-      let line = setValidUntil (Just (fromGregorian 2026 12 14)) (leadAt 30)
+      let line = unwrap (setValidUntil (Just (fromGregorian 2026 12 14)) (leadAt 30))
       signByHand today (shareOf 10) line
         `shouldBe` Left (CannotSign (ValidityLapsed (fromGregorian 2026 12 14)))
 
     it "can still be signed on the day it is valid until" $ do
-      let line = setValidUntil (Just today) (leadAt 30)
+      let line = unwrap (setValidUntil (Just today) (leadAt 30))
       fmap lineSigned (signByHand today (shareOf 10) line) `shouldBe` Right (shareOf 10)
 
     it "does not stop clearing a signed share, whatever the validity" $ do
-      let line = setValidUntil (Just (fromGregorian 2020 1 1)) (leadAt 30)
+      let line = unwrap (setValidUntil (Just (fromGregorian 2020 1 1)) (leadAt 30))
       fmap lineSigned (signByHand today (shareOf 0) line) `shouldBe` Right (Percent 0)
 
     it "cannot become an indication while it has a signed share" $ do
