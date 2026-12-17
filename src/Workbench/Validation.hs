@@ -195,6 +195,8 @@ explainInvoice err =
     InvoiceClientIdMissing -> "The invoice needs a client ID."
     InvoicePlacementIdMissing -> "The invoice needs a placement ID."
     InvoiceInsuredNameMissing -> "The invoice needs the insured's name."
+    InvoiceTaxDateMismatch inception taxDate ->
+      "The policy incepts on " <> T.pack (show inception) <> ", but the taxes were worked on the schedule in force on " <> T.pack (show taxDate) <> ". Price the quote again with the inception date."
     InvoicePolicyPeriodBackwards inception expiry ->
       "The policy period ends on " <> T.pack (show expiry) <> ", before it starts on " <> T.pack (show inception) <> "."
 
@@ -298,6 +300,10 @@ explainGate block =
       "You gave the peer review on this placement, so you cannot send one of its MRCs for creation."
     PeerReviewMissing -> "The placement needs its peer review before an MRC can be confirmed bound."
     NothingSignedOn mrc -> mrcText mrc <> " has nothing signed (an indication, perhaps), so it cannot be bound."
+    ClearNeedsReviewNote -> "Clearing the Changed after Final flag needs a review note saying why the change is in order."
+    CannotClearOwnChange _ -> "The person who changed the line cannot clear the flag. A second qualified user has to review the change and clear it."
+    ClearBlockedNotSignedToOrder mrc _ ->
+      "The flag stays: " <> mrcIdText mrc <> " is not signed to its order. Put the line shares right first, then clear the flag."
     ChangeNeedsReason -> "A change to a line after Final needs a reason. It is written to the log with the change."
     MrcBoundUseEndorsement mrc ->
       mrcText mrc <> " has a Bound confirmation, so a line cannot be changed here. Raise a Carrier or share endorsement instead."

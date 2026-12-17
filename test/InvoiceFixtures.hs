@@ -76,9 +76,4 @@ quoteWith currency remuneration fees treatment =
 -- | An invoice input: insured name, quote, and whether the internal part shows.
 inputFor :: Text -> Remuneration -> QuoteSummary -> Bool -> InvoiceInput
 inputFor insured remuneration summary internal =
-  InvoiceInput
-    { invoiceInputHeader = headerFor insured remuneration
-    , invoiceInputQuote = summary
-    , invoiceInputRenewal = Nothing
-    , invoiceInputIncludeInternalRemittance = internal
-    }
+  unwrap (mkInvoiceInput (headerFor insured remuneration) summary Nothing internal)

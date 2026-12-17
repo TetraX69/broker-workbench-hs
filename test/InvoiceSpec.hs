@@ -28,6 +28,11 @@ clientInput = inputFor "Wrenfield Solar Holdings LLC" RemunerationBrokerage brok
 internalInput :: InvoiceInput
 internalInput = inputFor "Wrenfield Solar Holdings LLC" RemunerationBrokerage brokerageQuote True
 
+-- | The client's copy with a renewal comparison added.
+clientWithRenewal :: Maybe RenewalComparison -> InvoiceInput
+clientWithRenewal renewal =
+  unwrap (mkInvoiceInput (invoiceInputHeader clientInput) (invoiceInputQuote clientInput) renewal False)
+
 contains :: Text -> Text -> Bool
 contains needle haystack = T.isInfixOf needle haystack
 
@@ -334,7 +339,7 @@ spec = do
 
     it "shows the expiring, flat-rate and change figures" $ do
       -- Expiring 1,000,000 on 100,000,000; renewal 1,062,500 on 125,000,000.
-      let withRenewal = clientInput {invoiceInputRenewal = Just (comparisonOf 1062500 (Just (usd 1062500)))}
+      let withRenewal = clientWithRenewal (Just (comparisonOf 1062500 (Just (usd 1062500))))
           text = renderQuoteInvoiceMarkdown withRenewal
       text `shouldSatisfy` contains "## Renewal comparison"
       text `shouldSatisfy` contains "- Expiring premium: $1,000,000.00"
@@ -348,19 +353,19 @@ spec = do
       text `shouldSatisfy` contains "- Gross year-on-year premium change: +6.25%"
 
     it "says when the quote is on target" $ do
-      let withRenewal = clientInput {invoiceInputRenewal = Just (comparisonOf 1062500 (Just (usd 1062500)))}
+      let withRenewal = clientWithRenewal (Just (comparisonOf 1062500 (Just (usd 1062500))))
           text = renderQuoteInvoiceMarkdown withRenewal
       text `shouldSatisfy` contains "- Target premium: $1,062,500.00"
       text `shouldSatisfy` contains "- Quoted against target: On target"
 
     it "shows the variance when the quote is above or below target" $ do
-      let above = clientInput {invoiceInputRenewal = Just (comparisonOf 1125000 (Just (usd 1062500)))}
-          below = clientInput {invoiceInputRenewal = Just (comparisonOf 1000000 (Just (usd 1062500)))}
+      let above = clientWithRenewal (Just (comparisonOf 1125000 (Just (usd 1062500))))
+          below = clientWithRenewal (Just (comparisonOf 1000000 (Just (usd 1062500))))
       renderQuoteInvoiceMarkdown above `shouldSatisfy` contains "- Quoted against target: +$62,500.00 (quoted above target)"
       renderQuoteInvoiceMarkdown below `shouldSatisfy` contains "- Quoted against target: -$62,500.00 (quoted below target)"
 
     it "leaves out the target lines when there is no target" $ do
-      let noTarget = clientInput {invoiceInputRenewal = Just (comparisonOf 1062500 Nothing)}
+      let noTarget = clientWithRenewal (Just (comparisonOf 1062500 Nothing))
           text = renderQuoteInvoiceMarkdown noTarget
       text `shouldSatisfy` (not . contains "Target premium")
       text `shouldSatisfy` (not . contains "Quoted against target")
@@ -370,7 +375,7 @@ spec = do
       targetVariance (comparisonOf 1125000 Nothing) `shouldBe` Nothing
 
     it "appears in the HTML too" $ do
-      let withRenewal = clientInput {invoiceInputRenewal = Just (comparisonOf 1062500 (Just (usd 1062500)))}
+      let withRenewal = clientWithRenewal (Just (comparisonOf 1062500 (Just (usd 1062500))))
           html = renderQuoteInvoiceHtml withRenewal
       html `shouldSatisfy` contains "<h2>Renewal comparison</h2>"
       html `shouldSatisfy` contains "<th>Pure rate change</th><td>-15%</td>"
@@ -404,8 +409,38 @@ spec = do
         `shouldBe` Left (InvoicePolicyPeriodBackwards start end)
       mkPlacementHeader (ClientId "C") (PlacementId "P") "Acme" start start RemunerationBrokerage `shouldSatisfy` isRight'
 
+  describe "the inception-date guard" $ do
+    let florida = unwrap (mkStateCode "FL")
+        pricedOn day = quoteWith USD RemunerationBrokerage mixedFees (SurplusLinesTaxed defaultTaxTable (PlacementTaxState florida Nothing) day)
+        header = headerFor "Wrenfield Solar Holdings LLC" RemunerationBrokerage
+        inceptionDay = fromGregorian 2026 1 1
+        guarded hdr summary internal = fmap (const ()) (mkInvoiceInput hdr summary Nothing internal)
+
+    it "accepts a quote priced on the inception date" $ do
+      guarded header (pricedOn inceptionDay) False `shouldSatisfy` isRight'
+
+    it "refuses a quote priced on a different date, naming both dates" $ do
+      let earlier = fromGregorian 2025 12 31
+      guarded header (pricedOn earlier) False `shouldBe` Left (InvoiceTaxDateMismatch inceptionDay earlier)
+
+    it "refuses a quote priced one day after inception too" $ do
+      let later = fromGregorian 2026 1 2
+      guarded header (pricedOn later) True `shouldBe` Left (InvoiceTaxDateMismatch inceptionDay later)
+
+    it "applies the same rule to the internal statement and the client copy" $ do
+      let earlier = fromGregorian 2025 6 1
+      guarded header (pricedOn earlier) True `shouldSatisfy` isLeft'
+      guarded header (pricedOn earlier) False `shouldSatisfy` isLeft'
+
+    it "has nothing to compare for an admitted quote" $ do
+      let admitted = quoteWith USD RemunerationBrokerage mixedFees NoSurplusLinesTax
+      guarded header admitted False `shouldSatisfy` isRight'
+
 isRight' :: Either a b -> Bool
 isRight' result =
   case result of
     Right _ -> True
     Left _ -> False
+
+isLeft' :: Either a b -> Bool
+isLeft' = not . isRight'

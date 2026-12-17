@@ -37,7 +37,12 @@ module Workbench.Render.Invoice
   , mkPlacementHeader
   , RenewalComparison (..)
   , targetVariance
-  , InvoiceInput (..)
+  , InvoiceInput
+  , invoiceInputHeader
+  , invoiceInputQuote
+  , invoiceInputRenewal
+  , invoiceInputIncludeInternalRemittance
+  , mkInvoiceInput
   , InvoiceError (..)
     -- * The documents
   , renderQuoteInvoiceHtml
@@ -110,6 +115,9 @@ data InvoiceError
   | InvoiceInsuredNameMissing
   | InvoicePolicyPeriodBackwards Day Day
   -- ^ Inception, then expiry, which is earlier.
+  | InvoiceTaxDateMismatch Day Day
+  -- ^ The header's inception date, then the date the tax schedule was
+  -- chosen for, which is different.
   deriving (Eq, Show)
 
 -- | Build the placement header. It needs a client ID, a placement ID, the
@@ -148,7 +156,7 @@ targetVariance comparison =
     Nothing -> Nothing
     Just target -> Just (subtractMoney (analysisRenewalPremium (renewalComparisonAnalysis comparison)) target)
 
--- | Everything a document is built from.
+-- | Everything a document is built from. Built only with 'mkInvoiceInput'.
 data InvoiceInput = InvoiceInput
   { invoiceInputHeader :: PlacementHeader
   , invoiceInputQuote :: QuoteSummary
@@ -156,6 +164,19 @@ data InvoiceInput = InvoiceInput
   , invoiceInputIncludeInternalRemittance :: Bool
   -- ^ 'False' for the client's copy; 'True' for the broker's internal statement.
   }
+
+-- | Put an invoice input together. For a surplus lines quote, the date its
+-- tax schedule was chosen for must be the policy inception date on the
+-- header; otherwise the document would show rates for one date under a
+-- policy period that starts on another. An admitted quote has no tax date
+-- and passes.
+mkInvoiceInput :: PlacementHeader -> QuoteSummary -> Maybe RenewalComparison -> Bool -> Either InvoiceError InvoiceInput
+mkInvoiceInput header summary renewal internal =
+  case quoteTaxStatement summary of
+    Just statement
+      | taxStatementApplicableDate statement /= headerPolicyInception header ->
+          Left (InvoiceTaxDateMismatch (headerPolicyInception header) (taxStatementApplicableDate statement))
+    _ -> Right (InvoiceInput header summary renewal internal)
 
 -- ---------------------------------------------------------------------------
 -- The neutral document

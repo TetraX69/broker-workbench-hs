@@ -71,6 +71,9 @@ module Workbench.Gates
   , ChangedMrc (..)
   , changeWarning
   , changeLinesAfterFinal
+  , FlagClearanceRecord (..)
+  , ClearedMrc (..)
+  , clearChangedAfterFinalFlag
     -- * Why a gate is shut
   , GateBlock (..)
   , requirePermission
@@ -121,6 +124,13 @@ data GateBlock
   | NoSuchLineOn MrcId Int
   | LineChangeRefused Int LineError
   -- ^ The line (its position on the MRC) and why the change was refused.
+  | ClearNeedsReviewNote
+  -- ^ Clearing the "Changed after Final" flag needs a review note.
+  | CannotClearOwnChange UserId
+  -- ^ The user who made the change cannot clear its flag.
+  | ClearBlockedNotSignedToOrder MrcId OrderCheck
+  -- ^ The MRC is not signed to its order, so the flag stays until the lines
+  -- are put right.
   deriving (Eq, Show)
 
 -- | Check that a user holds an action. Inactive users hold nothing.
@@ -616,6 +626,73 @@ changeLinesAfterFinal grid user context reason changes = do
 
     today :: Day
     today = changeContextToday context
+
+-- | The audit row for clearing the flag: who cleared it, when, why, and
+-- which flag it was.
+data FlagClearanceRecord = FlagClearanceRecord
+  { flagClearanceMrc :: MrcId
+  , flagClearedBy :: UserId
+  , flagClearedOn :: Day
+  , flagClearanceNote :: Text
+  -- ^ The reviewer's note, trimmed.
+  , flagClearedFlag :: ChangedAfterFinal
+  -- ^ The flag that was cleared: who changed the lines, when, and why.
+  }
+  deriving (Eq, Show)
+
+-- | The MRC after the flag is cleared.
+data ClearedMrc = ClearedMrc
+  { clearedMrcFlag :: Maybe ChangedAfterFinal
+  -- ^ Always 'Nothing': the MRC no longer carries the flag.
+  , clearedMrcRecord :: FlagClearanceRecord
+  }
+  deriving (Eq, Show)
+
+-- | A second pair of eyes clears the "Changed after Final" flag.
+--
+-- Insurance view: a line was changed after the grid went Final. The flag
+-- stays on the MRC until someone other than the person who made the change
+-- has looked at it and written down why it is in order. The reviewer needs
+-- "Mark a grid Final", the same authority the change needed. The flag cannot
+-- be cleared while the MRC is not signed to its order: put the line shares
+-- right first. An MRC with no order has nothing to check.
+--
+-- Haskell view: it returns the audit record with the cleared state. The day
+-- is the clearance date; the engine keeps dates, not clock times.
+clearChangedAfterFinalFlag ::
+  PermissionGrid ->
+  User ->
+  Day ->
+  GridMrc ->
+  ChangedAfterFinal ->
+  Text ->
+  Either GateBlock ClearedMrc
+clearChangedAfterFinalFlag grid user today mrc flag note = do
+  requirePermission grid user MarkGridFinal
+  if T.null (T.strip note)
+    then Left ClearNeedsReviewNote
+    else Right ()
+  if userId user == changedFlagBy flag
+    then Left (CannotClearOwnChange (userId user))
+    else Right ()
+  case gridMrcOrder mrc of
+    Nothing -> Right ()
+    Just order ->
+      case checkSignedToOrder today order (gridMrcLines mrc) of
+        SignedToOrder -> Right ()
+        problem -> Left (ClearBlockedNotSignedToOrder (gridMrcId mrc) problem)
+  pure
+    ClearedMrc
+      { clearedMrcFlag = Nothing
+      , clearedMrcRecord =
+          FlagClearanceRecord
+            { flagClearanceMrc = gridMrcId mrc
+            , flagClearedBy = userId user
+            , flagClearedOn = today
+            , flagClearanceNote = T.strip note
+            , flagClearedFlag = flag
+            }
+      }
 
 -- | Apply the changes of the session one after another.
 applyChanges :: Day -> MrcId -> [LineChange] -> [Line] -> [ChangeEntry] -> Either GateBlock ([Line], [ChangeEntry])

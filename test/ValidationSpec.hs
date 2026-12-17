@@ -229,6 +229,9 @@ spec = do
               , NothingToChange
               , NoSuchLineOn (MrcId "M01") 4
               , LineChangeRefused 0 (WrittenBelowSigned (Percent 50) (Percent 60))
+              , ClearNeedsReviewNote
+              , CannotClearOwnChange (UserId 1)
+              , ClearBlockedNotSignedToOrder (MrcId "M01") (NotSignedToOrder (Percent 90))
               ]
       all (not . T.null) texts `shouldBe` True
 
@@ -267,8 +270,19 @@ spec = do
               , InvoiceProblem InvoicePlacementIdMissing
               , InvoiceProblem InvoiceInsuredNameMissing
               , InvoiceProblem (InvoicePolicyPeriodBackwards day (fromGregorian 2026 6 1))
+              , InvoiceProblem (InvoiceTaxDateMismatch day (fromGregorian 2025 1 1))
               ]
       all (not . T.null) texts `shouldBe` True
+
+    it "names both dates when the tax date does not match inception" $ do
+      let text = explain (InvoiceProblem (InvoiceTaxDateMismatch (fromGregorian 2026 6 15) (fromGregorian 2025 1 1)))
+      text `shouldSatisfy` T.isInfixOf "2026-06-15"
+      text `shouldSatisfy` T.isInfixOf "2025-01-01"
+
+    it "says the flag stays, and why, when the MRC is not signed to order" $ do
+      explain (GateProblem (ClearBlockedNotSignedToOrder (MrcId "M01") (NotSignedToOrder (Percent 90))))
+        `shouldSatisfy` T.isInfixOf "M01"
+      explain (GateProblem (CannotClearOwnChange (UserId 1))) `shouldSatisfy` T.isInfixOf "second qualified user"
 
   describe "claim refusals" $ do
     it "explains every kind of claim refusal in plain words" $ do

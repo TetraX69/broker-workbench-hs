@@ -28,6 +28,7 @@ import qualified CarrierNetSpec
 import qualified PolicyAggregateSpec
 import qualified InvoiceSpec
 import qualified TaxSpec
+import qualified ClearFlagSpec
 import qualified ValidationSpec
 
 main :: IO ()
@@ -52,6 +53,7 @@ main = do
     PerilSpec.spec
     DeductibleSpec.spec
     TaxSpec.spec
+    ClearFlagSpec.spec
     QuoteTotalSpec.spec
     ClaimRecoverySpec.spec
     MultiPerilSpec.spec

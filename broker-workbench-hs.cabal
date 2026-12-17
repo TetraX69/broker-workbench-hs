@@ -153,6 +153,7 @@ test-suite broker-workbench-hs-test
         PerilSpec
         DeductibleSpec
         TaxSpec
+        ClearFlagSpec
         QuoteTotalSpec
         ClaimRecoverySpec
         MultiPerilSpec
