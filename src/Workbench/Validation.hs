@@ -160,6 +160,8 @@ explainLayer err =
     AttachmentCannotBeNegative attachment -> "An attachment point cannot be below nil, but this one is " <> renderMoney attachment <> "."
     MustAttachAtZero kind attachment ->
       layerTypeLabel kind <> " attaches at nil, but this layer attaches at " <> renderMoney attachment <> "."
+    SliceShareOutOfRange share ->
+      "A layer's share of its slice must be more than nil and at most 100%, but this one is " <> renderPercent share <> "."
 
 explainLine :: LineError -> Text
 explainLine err =
@@ -461,8 +463,11 @@ explainClaim err =
       "The layer " <> renderMoney limit <> " xs " <> renderMoney attachment
         <> " is not in the account currency (" <> currencyCode account
         <> "). A claim is worked in one currency, and nothing is converted."
+    TowerSliceOversubscribed from to total ->
+      "The layers covering the slice from " <> renderMoney from <> " to " <> renderMoney to
+        <> " take " <> renderPercent total <> " of the loss between them, which is more than 100%. Lower a slice share, or take a layer off that slice."
     TowerLayersOverlap lowerAttachment lowerTop upperAttachment ->
-      "Two layers cover the same slice: the layer from " <> renderMoney lowerAttachment <> " to "
+      "Two stacked layers cover the same slice: the layer from " <> renderMoney lowerAttachment <> " to "
         <> renderMoney lowerTop <> " overlaps a layer attaching at " <> renderMoney upperAttachment
         <> ". The loss would be paid twice, so the tower is refused."
     OccurrenceHasNoPerils -> "The occurrence has no peril loss in it. Add at least one peril with its damage."

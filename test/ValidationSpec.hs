@@ -296,12 +296,21 @@ spec = do
               , ClaimProblem (DeductibleRuleForOtherPeril PerilFlood PerilEarthquake)
               , ClaimProblem (LayerInOtherCurrency USD (Money 0) (Money 1000))
               , ClaimProblem (TowerLayersOverlap (Money 0) (Money 1000) (Money 0))
+              , ClaimProblem (TowerSliceOversubscribed (Money 0) (Money 1000) (Percent 120))
               , ClaimProblem OccurrenceHasNoPerils
               , ClaimProblem (PerilAppearsTwice PerilFlood)
               , ClaimProblem (ClaimDeductibleProblem LocationNameMissing)
               , ClaimProblem (ClaimPerilProblem (LossCannotBeNegative (Money (-1))))
               ]
       all (not . T.null) texts `shouldBe` True
+
+    it "says what an oversubscribed slice takes, and where" $ do
+      let text = explain (ClaimProblem (TowerSliceOversubscribed (Money 0) (Money 25000000) (Percent 120)))
+      text `shouldSatisfy` T.isInfixOf "more than 100%"
+      text `shouldSatisfy` T.isInfixOf "120%"
+
+    it "explains a slice share out of range" $ do
+      explain (LayerProblem (SliceShareOutOfRange (Percent 0))) `shouldSatisfy` T.isInfixOf "at most 100%"
 
     it "says an overlapping tower would pay the loss twice" $ do
       explain (ClaimProblem (TowerLayersOverlap (Money 0) (Money 1000) (Money 0)))

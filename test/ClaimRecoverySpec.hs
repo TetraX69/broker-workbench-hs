@@ -361,11 +361,17 @@ spec = do
       let wrong = (aopClaim losses) {claimInputPeril = PerilFlood}
       refusal wrong `shouldBe` Just (DeductibleRuleForOtherPeril PerilFlood PerilAllOtherPerils)
 
-    it "refuses two layers on the same slice" $ do
-      -- A Primary 25,000,000 xs 0 and a Quota Share 10,000,000 xs 0 would pay the same loss twice.
+    it "refuses two stacked layers on the same slice" $ do
+      -- Two Excess of Loss layers on 25,000,000 xs 25,000,000 would pay the same loss twice.
+      let twin = towerLayerOf ExcessOfLoss 25000000 25000000 [signedLine "Delta" 100]
+      refusal ((aopClaim losses) {claimInputTower = [layer1, layer2, twin]})
+        `shouldBe` Just (TowerLayersOverlap (usd 25000000) (usd 50000000) (usd 25000000))
+
+    it "refuses a Quota Share at 100% on top of a Primary, which would pay the same loss twice" $ do
+      -- A Primary 25,000,000 xs 0 and a Quota Share 10,000,000 xs 0, both taking all of the slice, total 200%.
       let shareLayer = towerLayerOf QuotaShare 10000000 0 [signedLine "Delta" 100]
       refusal ((aopClaim losses) {claimInputTower = [layer1, shareLayer]})
-        `shouldBe` Just (TowerLayersOverlap (usd 0) (usd 25000000) (usd 0))
+        `shouldBe` Just (TowerSliceOversubscribed (usd 0) (usd 10000000) (Percent 200))
 
     it "refuses a layer in another currency, because nothing is converted" $ do
       let canadian = unwrap (mkTowerLayer (setLayerCurrency USD CAD (layerOf Primary 25000000 0)) [signedLine "Alpha" 100])

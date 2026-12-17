@@ -10,6 +10,15 @@
 -- Layers that share a type, limit and attachment form a /layer group/: they
 -- are alternatives for the same slice of cover, such as two competing Lead
 -- quotes. Orders in one group must not total more than 100%.
+--
+-- __Slice share.__ A layer also says what share of the loss on its slice it
+-- covers ('layerSliceShare', 100% unless the broker sets less). This is how a
+-- vertical Quota Share runs alongside a stack of excess layers: a 20% Quota
+-- Share across 50m xs 0 takes 20% of every loss in that band, and a Primary
+-- 25m xs 0 and an Excess 25m xs 25m, each at 80%, take the other 80%. On any
+-- slice the shares of the layers covering it must total no more than 100%
+-- ('firstOversubscribedSlice'). The programme limit does not add the
+-- Quota Share's band to the stack's: in that example it is 50m, not 100m.
 module Workbench.Layer
   ( -- * Layers
     LayerType (..)
@@ -27,6 +36,12 @@ module Workbench.Layer
   , layerCurrency
   , setLayerCurrency
   , layerWarnings
+    -- * Slice share
+  , layerSliceShare
+  , setLayerSliceShare
+  , sliceSegments
+  , layerCoversSegment
+  , firstOversubscribedSlice
     -- * Layer groups
   , LayerGroupKey (..)
   , layerGroupKey
@@ -37,7 +52,7 @@ module Workbench.Layer
   , programmeTotal
   ) where
 
-import Data.List (sortOn)
+import Data.List (nub, sort, sortOn)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Workbench.Currency
@@ -81,6 +96,7 @@ data Layer = Layer
   , layerStoredLimit :: Money
   , layerStoredAttachment :: Money
   , layerStoredCurrency :: CurrencySetting
+  , layerStoredSliceShare :: Percent
   }
   deriving (Eq, Show)
 
@@ -89,6 +105,8 @@ data LayerError
   = LimitMustBePositive Money
   | AttachmentCannotBeNegative Money
   | MustAttachAtZero LayerType Money
+  | SliceShareOutOfRange Percent
+  -- ^ A slice share must be more than 0% and at most 100%.
   deriving (Eq, Show)
 
 -- | A layer that is allowed but worth a second look. Amber, never a refusal.
@@ -114,6 +132,7 @@ mkLayer kind limit attachment
           , layerStoredLimit = limit
           , layerStoredAttachment = attachment
           , layerStoredCurrency = InheritedCurrency
+          , layerStoredSliceShare = Percent 100
           }
   where
     attachesAtZero :: LayerType -> Bool
@@ -150,6 +169,43 @@ layerCurrency accountCurrency layer =
 setLayerCurrency :: Currency -> Currency -> Layer -> Layer
 setLayerCurrency accountCurrency chosen layer =
   layer {layerStoredCurrency = chooseCurrency accountCurrency chosen}
+
+-- | The share of the loss on this layer's slice that the layer covers. 100%
+-- unless the broker has set less.
+layerSliceShare :: Layer -> Percent
+layerSliceShare = layerStoredSliceShare
+
+-- | Set the share of the slice the layer covers: more than 0% and at most
+-- 100%. Insurance view: "20% Quota Share" is a Quota Share layer with a slice
+-- share of 20.
+setLayerSliceShare :: Percent -> Layer -> Either LayerError Layer
+setLayerSliceShare share layer
+  | percentPoints share <= 0 || percentPoints share > 100 = Left (SliceShareOutOfRange share)
+  | otherwise = Right (layer {layerStoredSliceShare = share})
+
+-- | The tower cut into slices at every attachment point and every top: each
+-- pair is a band of the loss that no layer boundary crosses. Lowest first.
+sliceSegments :: [Layer] -> [(Money, Money)]
+sliceSegments layers =
+  let edges = sort (nub (concat [[layerAttachment layer, layerTop layer] | layer <- layers]))
+   in zip edges (drop 1 edges)
+
+-- | Whether a layer covers the whole of a slice from 'sliceSegments'.
+layerCoversSegment :: (Money, Money) -> Layer -> Bool
+layerCoversSegment (from, to) layer = layerAttachment layer <= from && layerTop layer >= to
+
+-- | The lowest slice where the layers covering it add up to more than 100% of
+-- the loss, with that total. Nothing when every slice is within 100%. A slice
+-- covered by less than 100% is allowed: the rest stays with the insured.
+firstOversubscribedSlice :: [Layer] -> Maybe (Money, Money, Percent)
+firstOversubscribedSlice layers =
+  case [ (from, to, total)
+       | segment@(from, to) <- sliceSegments layers
+       , let total = sumPercent [layerSliceShare layer | layer <- layers, layerCoversSegment segment layer]
+       , total > Percent 100
+       ] of
+    (first' : _) -> Just first'
+    [] -> Nothing
 
 -- | Amber notes about a layer. An Excess of Loss layer attaching at zero is
 -- usually a mistake (it would be a primary), but the save is still allowed.

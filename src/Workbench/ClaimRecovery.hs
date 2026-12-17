@@ -16,9 +16,11 @@
 --    reduction__. What is left is the __total insured recovery__. An annual
 --    aggregate is eroded by that recovery.
 -- 4. __Tower__: the recovery is walked up the tower from the ground. Each layer
---    pays what falls between its attachment and its top, up to its limit.
---    Anything the layers do not pay (above the top of the tower, or in a gap
---    between layers) is the __uninsured excess__ and stays with the insured.
+--    pays what falls between its attachment and its top, up to its limit,
+--    times its slice share (100% unless the broker set less). Anything the
+--    layers do not pay (above the top of the tower, in a gap between layers,
+--    or the part of a slice no layer covers) is the __uninsured excess__ and
+--    stays with the insured.
 -- 5. __Markets__: each layer's recovery is shared between the carriers on it,
 --    pro rata to their signed share, to the cent. Any odd cent goes to the
 --    largest signed line (the earliest on a tie). Liability is several: each
@@ -39,10 +41,17 @@
 --
 -- Rules this module settles (so the broker can see them):
 --
--- * The tower must not overlap: two layers covering the same slice (for
---   example a Primary and a Quota Share both attaching at zero) are refused,
---   because the loss would be paid twice. Gaps are allowed; the loss in a gap
---   is uninsured.
+-- * Stacked layers (Primary, Excess of Loss, Deductible Buy Down) must not
+--   overlap each other, because the loss would be paid twice. A vertical
+--   Quota Share may run alongside the stack: on any slice, the slice shares of
+--   the layers covering it must total no more than 100%, or the tower is
+--   refused. Gaps are allowed; the loss in a gap, and the part of a slice that
+--   no layer covers, is uninsured.
+-- * A Quota Share's band is not added to the stack's. A 20% Quota Share across
+--   50m xs 0 with an 80% stack across the same 50m has a programme limit of
+--   50m. Each slice's loss is split between the layers covering it by their
+--   slice shares, to the cent (the odd cent goes to the largest share), and
+--   each layer's markets then take their signed shares of the layer's part.
 -- * Liability is several. Each market pays its signed share of the layer
 --   loss. If a layer is signed to less than 100%, the unsigned part of the
 --   layer loss is not paid by anyone: it is the unplaced layer retention, and
@@ -201,7 +210,8 @@ data MarketRecovery = MarketRecovery
 data LayerRecovery = LayerRecovery
   { layerRecoveryLayer :: Layer
   , layerRecoveryAmount :: Money
-  -- ^ The loss falling in the layer, at 100% of the layer.
+  -- ^ The loss this layer is responsible for: the loss falling in its slice,
+  -- times its slice share, at 100% of the layer's own signed lines.
   , layerRecoveryMarkets :: [MarketRecovery]
   , layerRecoveryUnplaced :: Money
   -- ^ The part of the layer loss nobody is signed for (nil when the layer is
@@ -257,7 +267,11 @@ data ClaimError
   | LayerInOtherCurrency Currency Money Money
   -- ^ The account currency, and the attachment and limit of the layer.
   | TowerLayersOverlap Money Money Money
-  -- ^ Attachment and top of the lower layer, attachment of the one above it.
+  -- ^ Attachment and top of the lower stacked layer, attachment of the one
+  -- above it.
+  | TowerSliceOversubscribed Money Money Percent
+  -- ^ A slice (from, to) where the layers covering it take more than 100%
+  -- of the loss between them, and the total they take.
   | OccurrenceHasNoPerils
   | PerilAppearsTwice Peril
   -- ^ Give each peril once, with all its locations in one list.
@@ -344,7 +358,7 @@ recoverOccurrence input = do
           Nothing -> periodUse
           Just _ -> erodeOverallAggregate insuredRecovery periodUse
   let sortedTower = sortOn (layerAttachment . towerLayerLayer) (occurrenceInputTower input)
-  let layerResults = map (recoverLayer insuredRecovery) sortedTower
+  let layerResults = zipWith recoverLayer (towerLayerAmounts insuredRecovery sortedTower) sortedTower
   let layerLossTotal = sumMoney (map layerRecoveryAmount layerResults)
   let unplacedTotal = sumMoney (map layerRecoveryUnplaced layerResults)
   let marketTotal = subtractMoney layerLossTotal unplacedTotal
@@ -480,12 +494,21 @@ recoverPerils cover use ((perilLoss, detail, borne) : rest) = do
           }
   pure (outcome : others, finalUse)
 
--- | One currency, and no layers on top of each other.
+-- | One currency, no stacked layers on top of each other, and no slice taken
+-- for more than 100% by the layers covering it.
 checkTower :: Currency -> [TowerLayer] -> Either ClaimError ()
 checkTower account layers = do
   mapM_ checkCurrency layers
-  checkNoOverlap (sortOn (layerAttachment . towerLayerLayer) layers)
+  checkNoOverlap (sortOn (layerAttachment . towerLayerLayer) (filter isStacked layers))
+  case firstOversubscribedSlice (map towerLayerLayer layers) of
+    Just (from, to, total) -> Left (TowerSliceOversubscribed from to total)
+    Nothing -> Right ()
   where
+    -- A Quota Share runs vertically alongside the stack, so it is not part
+    -- of the stacked-overlap check.
+    isStacked :: TowerLayer -> Bool
+    isStacked tower = layerType (towerLayerLayer tower) /= QuotaShare
+
     checkCurrency :: TowerLayer -> Either ClaimError ()
     checkCurrency tower =
       let layer = towerLayerLayer tower
@@ -507,20 +530,50 @@ checkNoOverlap (lower : upper : rest)
   | otherwise = checkNoOverlap (upper : rest)
 checkNoOverlap _ = Right ()
 
--- | What one layer pays for a given total recovery: whatever falls between
--- its attachment and its top, never more than its limit.
-layerPays :: Money -> Layer -> Money
-layerPays recovered layer
-  | aboveAttachment <= zeroMoney = zeroMoney
-  | aboveAttachment >= layerLimit layer = layerLimit layer
-  | otherwise = aboveAttachment
+-- | The slice of a recovery that falls between two points: whatever is above
+-- the lower point, never more than the height of the slice.
+lossInSlice :: Money -> (Money, Money) -> Money
+lossInSlice recovered (from, to)
+  | aboveFrom <= zeroMoney = zeroMoney
+  | aboveFrom >= height = height
+  | otherwise = aboveFrom
   where
-    aboveAttachment :: Money
-    aboveAttachment = subtractMoney recovered (layerAttachment layer)
+    aboveFrom :: Money
+    aboveFrom = subtractMoney recovered from
 
--- | The layer's recovery, shared between its carriers.
+    height :: Money
+    height = subtractMoney to from
+
+-- | What each layer is responsible for, for a given total recovery, in the
+-- order the layers were given.
+--
+-- Insurance view: the tower is cut into slices at every attachment point and
+-- top. The loss in each slice is shared between the layers covering that
+-- slice by their slice shares: a lone layer at 100% takes it all, a 20% Quota
+-- Share and an 80% Primary take a fifth and four fifths. The part of a slice
+-- that the shares do not cover is nobody's: it stays with the insured as
+-- uninsured excess. Each slice is split to the cent, so the layers never add
+-- up to more than the recovery.
+towerLayerAmounts :: Money -> [TowerLayer] -> [Money]
+towerLayerAmounts recovered towers =
+  [sumMoney [amount | (index, amount) <- allocations, index == wanted] | (wanted, _) <- indexed]
+  where
+    indexed :: [(Int, TowerLayer)]
+    indexed = zip [0 ..] towers
+
+    allocations :: [(Int, Money)]
+    allocations = concatMap allocateSlice (sliceSegments (map towerLayerLayer towers))
+
+    allocateSlice :: (Money, Money) -> [(Int, Money)]
+    allocateSlice segment =
+      let covering = [(index, layerSliceShare (towerLayerLayer tower)) | (index, tower) <- indexed, layerCoversSegment segment (towerLayerLayer tower)]
+          covered = roundToCents (moneyTimesPercent (lossInSlice recovered segment) (sumPercent (map snd covering)))
+       in splitMoney covered covering
+
+-- | A layer's recovery, given what it is responsible for, shared between its
+-- carriers.
 recoverLayer :: Money -> TowerLayer -> LayerRecovery
-recoverLayer recovered tower =
+recoverLayer amount tower =
   LayerRecovery
     { layerRecoveryLayer = layer
     , layerRecoveryAmount = amount
@@ -538,13 +591,10 @@ recoverLayer recovered tower =
     layer :: Layer
     layer = towerLayerLayer tower
 
-    amount :: Money
-    amount = layerPays recovered layer
-
     signedTotal :: Percent
     signedTotal = sumPercent (map lineSigned (towerLayerLines tower))
 
-    -- The signed share of the layer loss, to the cent. Exactly the amount
+    -- The signed share of the layer's part, to the cent. Exactly the amount
     -- when the layer is signed to 100%.
     placedAmount :: Money
     placedAmount = roundToCents (moneyTimesPercent amount signedTotal)
