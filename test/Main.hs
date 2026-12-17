@@ -31,6 +31,7 @@ import qualified TaxSpec
 import qualified ClearFlagSpec
 import qualified HybridTowerSpec
 import qualified SlicePricingSpec
+import qualified SliceEndorsementSpec
 import qualified ValidationSpec
 
 main :: IO ()
@@ -58,6 +59,7 @@ main = do
     ClearFlagSpec.spec
     HybridTowerSpec.spec
     SlicePricingSpec.spec
+    SliceEndorsementSpec.spec
     QuoteTotalSpec.spec
     ClaimRecoverySpec.spec
     MultiPerilSpec.spec

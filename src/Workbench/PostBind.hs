@@ -117,7 +117,7 @@ endorsementTypeLabel kind =
   case kind of
     EndorseParties -> "Parties or insured details"
     EndorseSchedule -> "Schedule and values"
-    EndorseLimits -> "Limit or attachment"
+    EndorseLimits -> "Limit, attachment or slice share"
     EndorseExtension -> "Period extension"
     EndorseCarrier -> "Carrier or share"
     EndorsePremium -> "Premium or brokerage adjustment"
@@ -262,6 +262,10 @@ data EndorsementDetail
   = DetailNone
   | DetailLimits (Maybe Money) (Maybe Money)
   -- ^ New limit and new attachment point, either or both.
+  | DetailSliceShare Percent
+  -- ^ A new slice share for the layer: the share of the loss on its slice
+  -- that it covers. More than 0% and at most 100%. Raised as a limit change
+  -- ('EndorseLimits'), on its own.
   | DetailExtension Day
   -- ^ The new expiry date.
   | DetailCarrier CarrierChange
@@ -646,6 +650,9 @@ checkEndorsementDetail kind linesInForce detail =
       case newAttachment of
         Just attachment | attachment < zeroMoney -> Left NewAttachmentCannotBeNegative
         _ -> Right ()
+    (EndorseLimits, DetailSliceShare share)
+      | share > Percent 0 && share <= Percent 100 -> Right ()
+      | otherwise -> Left (ShareMustBeAboveNilUpTo100 share)
     (EndorseExtension, DetailExtension _) -> Right ()
     (EndorseCarrier, DetailCarrier carrier) -> checkCarrierChange linesInForce carrier
     _ -> Left DetailDoesNotMatchType
@@ -719,6 +726,7 @@ missingForSubmission change endorsement expiryInForce =
       case (changeType change, endorsementDetail endorsement) of
         (EndorseLimits, DetailLimits Nothing Nothing) -> [MissingLimitOrAttachment]
         (EndorseLimits, DetailLimits _ _) -> []
+        (EndorseLimits, DetailSliceShare _) -> []
         (EndorseLimits, _) -> [MissingLimitOrAttachment]
         (EndorseExtension, DetailExtension newExpiry) ->
           [NewExpiryNotLater expiryInForce | newExpiry <= expiryInForce]

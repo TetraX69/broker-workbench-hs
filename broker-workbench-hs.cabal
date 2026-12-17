@@ -156,6 +156,7 @@ test-suite broker-workbench-hs-test
         ClearFlagSpec
         HybridTowerSpec
         SlicePricingSpec
+        SliceEndorsementSpec
         QuoteTotalSpec
         ClaimRecoverySpec
         MultiPerilSpec

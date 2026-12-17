@@ -40,6 +40,7 @@ module Workbench.Layer
     -- * Slice share
   , layerSliceShare
   , effectiveLayerLimit
+  , participatingLimit
   , setLayerSliceShare
   , sliceSegments
   , layerCoversSegment
@@ -193,7 +194,13 @@ setLayerSliceShare share layer
 -- share, to the cent. A 20% Quota Share across 50,000,000 participates in
 -- 10,000,000. A layer at 100% is unchanged. Rate on line is worked on this.
 effectiveLayerLimit :: Layer -> Money
-effectiveLayerLimit layer = roundToCents (moneyTimesPercent (layerLimit layer) (layerSliceShare layer))
+effectiveLayerLimit layer = participatingLimit (layerLimit layer) (layerSliceShare layer)
+
+-- | A whole-band limit times a slice share, to the cent. The one place this
+-- rule lives, for a layer as placed and for a layer in force after an
+-- endorsement.
+participatingLimit :: Money -> Percent -> Money
+participatingLimit limit share = roundToCents (moneyTimesPercent limit share)
 
 -- | The tower cut into slices at every attachment point and every top: each
 -- pair is a band of the loss that no layer boundary crosses. Lowest first.

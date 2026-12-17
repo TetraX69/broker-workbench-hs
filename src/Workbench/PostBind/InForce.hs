@@ -16,7 +16,11 @@
 --   premium at the MRC's brokerage rate. The rate is never typed on an
 --   endorsement. On a Fee account endorsement premium moves nothing; on a
 --   Capped Brokerage account the cap still applies to the total.
--- * __Limit, attachment and expiry__ follow the Agreed endorsements.
+-- * __Limit, attachment, slice share and expiry__ follow the Agreed
+--   endorsements. The limit is the layer's whole band; the __effective
+--   limit__ is what it participates in, the limit times the slice share to
+--   the cent (a 20% share of 50,000,000 is 10,000,000). An Agreed endorsement
+--   to 30% makes it 15,000,000, and withdrawing it puts both back.
 -- * __Lines.__ A leaving line reads Cancelled and is kept. A change of
 --   share ends the old line and starts a new one under a new reference. If
 --   the lines in force no longer total the MRC's order the MRC is flagged
@@ -38,6 +42,8 @@ module Workbench.PostBind.InForce
   , LineInForce (..)
   , MrcInForce (..)
   , mrcInForce
+  , SliceShareChange (..)
+  , sliceShareHistory
   , linesInForceAt
   , currentLineIds
   , endorsementPremiumSplit
@@ -80,6 +86,8 @@ data BoundMrc = BoundMrc
   , boundMrcCurrency :: Currency
   , boundMrcLimit :: Money
   , boundMrcAttachment :: Money
+  , boundMrcSliceShare :: Percent
+  -- ^ The share of its slice the layer covered as bound (100% for most).
   , boundMrcOrder :: Percent
   , boundMrcPremiumAtHundred :: Money
   -- ^ The figure of record on the MRC, never overwritten.
@@ -102,6 +110,7 @@ boundMrcFrom mrc currency layer order terms numberedLines =
         , boundMrcCurrency = currency
         , boundMrcLimit = layerLimit layer
         , boundMrcAttachment = layerAttachment layer
+        , boundMrcSliceShare = layerSliceShare layer
         , boundMrcOrder = order
         , boundMrcPremiumAtHundred = mrcTermsPremium terms
         , boundMrcPremiumPlaced = mrcPlacementPremiumPlaced placement
@@ -141,6 +150,11 @@ data MrcInForce = MrcInForce
   { inForceMrc :: MrcId
   , inForceCurrency :: Currency
   , inForceLimit :: Money
+  -- ^ The layer's whole band.
+  , inForceSliceShare :: Percent
+  , inForceEffectiveLimit :: Money
+  -- ^ What the layer participates in: 'inForceLimit' times 'inForceSliceShare',
+  -- to the cent.
   , inForceAttachment :: Money
   , inForceExpiry :: Maybe Day
   -- ^ Set only if an Agreed extension moved it.
@@ -178,6 +192,30 @@ agreedOnMrc mrc changes =
     , endorsementStatus endorsement == Agreed
     ]
 
+-- | One Agreed change of a layer's slice share, for the audit trail.
+data SliceShareChange = SliceShareChange
+  { sliceChangeEndorsement :: EndorsementId
+  , sliceChangeEffective :: Day
+  , sliceShareBefore :: Percent
+  -- ^ The share in force just before this endorsement.
+  , sliceShareAfter :: Percent
+  }
+  deriving (Eq, Show)
+
+-- | Every Agreed slice-share endorsement on an MRC, oldest effective date
+-- first, with the share before and after each. Worked out again each time,
+-- so a withdrawn confirmation drops out of it and later "before" figures
+-- follow.
+sliceShareHistory :: BoundMrc -> [Change] -> [SliceShareChange]
+sliceShareHistory bound changes = reverse (snd (foldl step (boundMrcSliceShare bound, []) (agreedOnMrc (boundMrcId bound) changes)))
+  where
+    step :: (Percent, [SliceShareChange]) -> (Change, Endorsement) -> (Percent, [SliceShareChange])
+    step (current, found) (change, endorsement) =
+      case endorsementDetail endorsement of
+        DetailSliceShare newShare ->
+          (newShare, SliceShareChange (endorsementId endorsement) (changeEffective change) current newShare : found)
+        _ -> (current, found)
+
 -- | Work out one MRC in force.
 mrcInForce :: BoundMrc -> [Change] -> MrcInForce
 mrcInForce bound changes = finish (foldl applyOne start (agreedOnMrc (boundMrcId bound) changes))
@@ -188,6 +226,8 @@ mrcInForce bound changes = finish (foldl applyOne start (agreedOnMrc (boundMrcId
         { inForceMrc = boundMrcId bound
         , inForceCurrency = boundMrcCurrency bound
         , inForceLimit = boundMrcLimit bound
+        , inForceSliceShare = boundMrcSliceShare bound
+        , inForceEffectiveLimit = participatingLimit (boundMrcLimit bound) (boundMrcSliceShare bound)
         , inForceAttachment = boundMrcAttachment bound
         , inForceExpiry = Nothing
         , inForceCancelledFrom = Nothing
@@ -217,6 +257,7 @@ mrcInForce bound changes = finish (foldl applyOne start (agreedOnMrc (boundMrcId
                   (inForceEarningsAsBound working)
                   (roundToCents (moneyTimesPercent net (boundMrcBrokerageRate bound)))
             , inForceTotalShare = sumPercent [lineInForceShare l | l <- inForceLines working, lineInForceStanding l == LineBound]
+            , inForceEffectiveLimit = participatingLimit (inForceLimit working) (inForceSliceShare working)
             }
 
     applyOne :: MrcInForce -> (Change, Endorsement) -> MrcInForce
@@ -230,6 +271,7 @@ mrcInForce bound changes = finish (foldl applyOne start (agreedOnMrc (boundMrcId
                 { inForceLimit = fromMaybe (inForceLimit counted) newLimit
                 , inForceAttachment = fromMaybe (inForceAttachment counted) newAttachment
                 }
+            (EndorseLimits, DetailSliceShare newShare) -> counted {inForceSliceShare = newShare}
             (EndorseExtension, DetailExtension newExpiry) -> counted {inForceExpiry = Just newExpiry}
             (EndorseCarrier, DetailCarrier carrier) -> applyCarrier effective carrier counted
             (EndorseCancellation, _) ->

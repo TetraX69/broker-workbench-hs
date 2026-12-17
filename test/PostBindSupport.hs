@@ -20,6 +20,7 @@ module PostBindSupport
   , line1b
   , line2a
   , allLineIds
+  , signed
   , bound1
   , bound2
   , bound2InCad

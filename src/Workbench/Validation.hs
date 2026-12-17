@@ -360,7 +360,7 @@ explainMissing item =
     MissingAgreementBasis -> "agreement basis"
     MissingAgreementParty -> "at least one agreement party"
     MissingPremiumChoice -> "premium: additional, return or nil"
-    MissingLimitOrAttachment -> "a new limit or attachment"
+    MissingLimitOrAttachment -> "a new limit, attachment or slice share"
     MissingNewExpiry -> "the new expiry date"
     NewExpiryNotLater _ -> "an expiry date after the one now in force"
     MissingCarrierChange -> "a line leaving, joining or changing share"
