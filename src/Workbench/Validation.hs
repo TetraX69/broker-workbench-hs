@@ -327,7 +327,7 @@ explainGate block =
     GroupOrdersAbove100 _ total ->
       "Orders in one layer group total " <> renderPercent total <> ", which is more than 100%."
     SanctionsNotScreened ->
-      "Sanctions screening has not been run on this placement. Capture both parties on Client and insureds so it can run, and wait for a clear result, before the grid is marked Final."
+      "Sanctions screening has not been run on this placement. Capture both parties on Client and insureds so it can run, and wait for a clear result, before the grid is marked Final or an MRC is confirmed bound."
     SanctionsMatchOpen ->
       "A potential sanctions match is open on this placement. It must be cleared before the grid is marked Final or an MRC is confirmed bound."
     SanctionsMatchConfirmed ->

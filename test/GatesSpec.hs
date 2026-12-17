@@ -270,6 +270,24 @@ spec = do
       confirmBound grid broker today PlatformPPL readyContext {bindScreening = MatchConfirmed [] someDecision} signedMrc
         `shouldBe` Left SanctionsMatchConfirmed
 
+    it "is refused for a placement that has not been screened" $ do
+      confirmBound grid broker today PlatformPPL readyContext {bindScreening = NotScreened} signedMrc
+        `shouldBe` Left SanctionsNotScreened
+
+    it "is allowed after a clear result" $ do
+      confirmBound grid broker today PlatformPPL readyContext {bindScreening = NoMatch} signedMrc
+        `shouldBe` Right confirmed
+
+    it "reports the earlier gates first: not Final, then no peer review, then not screened" $ do
+      confirmBound grid broker today PlatformPPL readyContext {bindGridFinal = False, bindScreening = NotScreened} signedMrc
+        `shouldBe` Left GridNotFinal
+      confirmBound grid broker today PlatformPPL readyContext {bindPeerReview = Nothing, bindScreening = NotScreened} signedMrc
+        `shouldBe` Left PeerReviewMissing
+
+    it "refuses confirming all when the placement has not been screened" $ do
+      confirmAllBound grid broker today PlatformPPL readyContext {bindScreening = NotScreened} [signedMrc]
+        `shouldBe` Left SanctionsNotScreened
+
     it "is allowed after a cleared match" $ do
       confirmBound grid broker today PlatformPPL readyContext {bindScreening = MatchCleared [] someDecision} signedMrc
         `shouldBe` Right confirmed

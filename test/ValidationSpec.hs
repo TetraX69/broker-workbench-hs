@@ -74,6 +74,10 @@ spec = do
       text `shouldSatisfy` T.isInfixOf "indication only"
       text `shouldSatisfy` T.isInfixOf "M01"
 
+    it "explains a placement that has not been screened, for both Final and Bound" $ do
+      explain (GateProblem SanctionsNotScreened) `shouldSatisfy` T.isInfixOf "has not been run"
+      explain (GateProblem SanctionsNotScreened) `shouldSatisfy` T.isInfixOf "confirmed bound"
+
     it "explains the locked cell" $ do
       explain (PermissionProblem (CellIsLocked Broker CreateMrc)) `shouldSatisfy` T.isInfixOf "fixed"
 

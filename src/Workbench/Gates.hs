@@ -394,12 +394,14 @@ data BindContext = BindContext
   deriving (Eq, Show)
 
 -- | The placement-level conditions for binding, in the order a broker
--- meets them: the grid is Final, the peer review is given, sanctions are
--- not blocking.
+-- meets them: the grid is Final, the peer review is given, sanctions
+-- screening has been run, and it is not blocking. An unscreened placement
+-- cannot be confirmed bound any more than it can be marked Final.
 bindContextBlock :: BindContext -> Maybe GateBlock
 bindContextBlock context
   | not (bindGridFinal context) = Just GridNotFinal
   | bindPeerReview context == Nothing = Just PeerReviewMissing
+  | bindScreening context == NotScreened = Just SanctionsNotScreened
   | otherwise =
       case sanctionsBlock (bindScreening context) of
         Just OpenMatchBlocks -> Just SanctionsMatchOpen
