@@ -250,7 +250,7 @@ fieldDefinition field =
         ]
     FieldBusinessIncome ->
       define "business_income" "Business income (BI)" MoneyKind
-        ["Business Income", "Business Interruption", "Rents / BI", "Rental Income", "BI Limit"]
+        ["Business Income", "Business Income Value", "Business Interruption", "Rents / BI", "Rental Income", "BI Limit"]
     FieldExtraExpense ->
       define "extra_expense" "Extra expense" MoneyKind ["Extra Expense", "Extra Expense Limit"]
     FieldDeductible ->

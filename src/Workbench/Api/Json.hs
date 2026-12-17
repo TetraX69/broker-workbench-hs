@@ -36,17 +36,41 @@ module Workbench.Api.Json
   , statusText
   , severityText
   , okWith
+    -- * Shared readers
+  , Handler
+  , readRequest
+  , engineRefusal
+  , listAt
+  , requiredListAt
+  , readLine
+  , lineValue
+  , readLayer
+  , layerValue
+  , channelText
+  , readUser
+  , userValue
+  , parseRoleWord
+  , orderCheckValue
+  , grantedGrid
   ) where
 
-import Data.Aeson (Object, Value (..), object, (.:), (.:?), (.=))
+import Data.Aeson (Object, Value (..), object, withObject, (.:), (.:?), (.=))
 import Data.Aeson.Key (Key)
+import qualified Data.Aeson.Key as Key
+import qualified Data.Aeson.KeyMap as KeyMap
+import Data.Aeson.Types (JSONPathElement (Index, Key), parseEither, (<?>))
+import Data.Foldable (toList)
+import Data.Maybe (fromMaybe)
+import Data.Time (Day)
 import Data.Aeson.Types (Parser)
 import Data.Char (isAlphaNum, toLower)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Workbench.Currency (Currency, parseCurrencyCode)
-import Workbench.Layer (LayerType (..), parseLayerType)
-import Workbench.Line (Firmness (..), LineRole (..), LineStatus (..))
+import Workbench.Layer
+import Workbench.Line
+import Workbench.Signing (OrderCheck (..))
+import Workbench.Permissions (PermissionGrid, Role (..), User (..), UserId (..), defaultPermissions, roleLabel)
 import Workbench.Money (Money (..), Percent (..), mkPercent, zeroMoney)
 import Workbench.Peril (Peril (..), allPerils, perilLabel)
 import Workbench.Sov.Types (Severity (..))
@@ -242,3 +266,187 @@ severityText severity =
 -- | A successful reply: @{"ok": true, ...}@ with the given fields.
 okWith :: [(Key, Value)] -> Value
 okWith fields = object (("ok" .= True) : [key .= value | (key, value) <- fields])
+
+
+-- ---------------------------------------------------------------------------
+-- Shared readers
+
+-- | An endpoint: the request body in, plain-English refusals or a reply out.
+type Handler = Value -> Either [Text] Value
+
+-- | Run a reader over the request, turning a failure into a refusal.
+readRequest :: (Value -> Parser request) -> Value -> Either [Text] request
+readRequest reader request =
+  case parseEither reader request of
+    Left problem -> Left [tidyParseMessage problem]
+    Right found -> Right found
+
+-- | Turn an engine refusal into the endpoint's own refusal list.
+engineRefusal :: (problem -> ValidationError) -> Either problem value -> Either [Text] value
+engineRefusal wrap result =
+  case result of
+    Left problem -> Left [explain (wrap problem)]
+    Right value -> Right value
+
+-- | A list of things read one by one from an array field.
+listAt :: Object -> Text -> (Value -> Parser item) -> Parser [item]
+listAt obj name reader = do
+  found <- obj .:? Key.fromText name
+  case found of
+    Nothing -> pure []
+    Just (Array items) ->
+      -- Name the position of the item in any refusal, e.g. "lines[1]".
+      (traverse (\(position, item) -> reader item <?> Index position) (zip [0 ..] (toList items))) <?> Key (Key.fromText name)
+    Just _ -> fail (T.unpack (name <> " must be a list."))
+
+-- | A required array field.
+requiredListAt :: Object -> Text -> (Value -> Parser item) -> Parser [item]
+requiredListAt obj name reader = do
+  items <- listAt obj name reader
+  if null items && not (KeyMap.member (Key.fromText name) obj)
+    then fail (T.unpack ("'" <> name <> "' is required."))
+    else pure items
+
+-- | Read one market's line. @signed@ is optional; when given, it is signed by
+-- hand as of the given day.
+readLine :: Day -> Value -> Parser Line
+readLine asOf =
+  withObject "line" $ \obj -> do
+    market <- obj .: "market"
+    roleWord <- obj .: "role"
+    role <- parseRole roleWord
+    written <- shareAt obj "written"
+    firmnessWord <- obj .:? "firmness"
+    validUntil <- obj .:? "validUntil"
+    signed <- optShareAt obj "signed"
+    channelWord <- fromMaybe "typed" <$> obj .:? "channel"
+    isApi <- parseWords "line channel" [("typed", False), ("api", True)] channelWord
+    started <-
+      if isApi
+        then
+          case validUntil of
+            Nothing -> fail "An API line needs 'validUntil': the day the carrier's quote lapses."
+            Just day -> refuse LineProblem (mkApiLine market role written day)
+        else refuse LineProblem (mkLine market role written)
+    withFirmness <- case firmnessWord of
+      Nothing -> pure started
+      Just word -> do
+        firmness <- parseFirmness word
+        refuse LineProblem (setFirmness firmness started)
+    -- An API line already carries the carrier's valid-until date, and that
+    -- term is locked, so the date is only set here for a typed line.
+    withDate <- case validUntil of
+      Just day | not isApi -> refuse LineProblem (setValidUntil (Just day) withFirmness)
+      _ -> pure withFirmness
+    case signed of
+      Nothing -> pure withDate
+      Just share -> refuse LineProblem (signByHand asOf share withDate)
+
+-- | A line as the reply shows it.
+lineValue :: Line -> Value
+lineValue line =
+  object
+    [ "market" .= lineMarket line
+    , "role" .= roleText (lineRole line)
+    , "written" .= percentValue (lineWritten line)
+    , "signed" .= percentValue (lineSigned line)
+    , "signedByHand" .= lineSignedByHand line
+    , "firmness" .= firmnessText (lineFirmness line)
+    , "validUntil" .= lineValidUntil line
+    , "status" .= statusText (lineStatus line)
+    , "channel" .= channelText (lineChannel line)
+    , "declineReason" .= lineDeclineReason line
+    ]
+
+-- | Read a layer: type, limit, attachment and (optionally) its slice share.
+readLayer :: Value -> Parser Layer
+readLayer =
+  withObject "layer" $ \obj -> do
+    typeWord <- obj .: "type"
+    kind <- parseLayerTypeWord typeWord
+    limit <- moneyAt obj "limit"
+    attachment <- moneyAtOr obj "attachment"
+    share <- optShareAt obj "sliceShare"
+    started <- refuse LayerProblem (mkLayer kind limit attachment)
+    case share of
+      Nothing -> pure started
+      Just sliceShare -> refuse LayerProblem (setLayerSliceShare sliceShare started)
+
+-- | A layer as the reply shows it.
+layerValue :: Layer -> Value
+layerValue layer =
+  object
+    [ "type" .= layerTypeLabel (layerType layer)
+    , "limit" .= moneyValue (layerLimit layer)
+    , "attachment" .= moneyValue (layerAttachment layer)
+    , "top" .= moneyValue (layerTop layer)
+    , "sliceShare" .= percentValue (layerSliceShare layer)
+    , "effectiveLimit" .= moneyValue (effectiveLayerLimit layer)
+    ]
+
+-- | The word used for a line's channel.
+channelText :: LineChannel -> Text
+channelText channel =
+  case channel of
+    ChannelTyped -> "typed"
+    ChannelApi -> "api"
+
+-- | Read a user: id, name, role, and whether they are an admin or active.
+readUser :: Value -> Parser User
+readUser =
+  withObject "user" $ \obj -> do
+    number <- obj .: "id"
+    name <- obj .: "name"
+    roleWord <- obj .: "role"
+    role <- parseRoleWord roleWord
+    admin <- fromMaybe False <$> obj .:? "admin"
+    active <- fromMaybe True <$> obj .:? "active"
+    pure
+      User
+        { userId = UserId number
+        , userName = name
+        , userEmail = ""
+        , userRole = role
+        , userIsAdmin = admin
+        , userIsActive = active
+        }
+
+-- | A user's role by the words on the screen.
+parseRoleWord :: Text -> Parser Role
+parseRoleWord =
+  parseWords
+    "role"
+    [ ("broker", Broker)
+    , ("accountExecutive", AccountExecutive)
+    , ("accountManager", AccountManager)
+    , ("compliance", Compliance)
+    , ("readOnly", ReadOnly)
+    ]
+
+-- | A user as the reply shows them.
+userValue :: User -> Value
+userValue user =
+  object
+    [ "id" .= userIdNumber (userId user)
+    , "name" .= userName user
+    , "role" .= roleLabel (userRole user)
+    ]
+
+-- | The firm's permission grid. The API uses the standard grid; a firm that
+-- has edited its grid will need the grid sent in a later step.
+grantedGrid :: PermissionGrid
+grantedGrid = defaultPermissions
+
+
+-- | Whether the placement is signed to its order.
+orderCheckValue :: OrderCheck -> Value
+orderCheckValue check =
+  case check of
+    SignedToOrder -> object ["status" .= ("signedToOrder" :: Text)]
+    NotSignedToOrder total -> object ["status" .= ("notSignedToOrder" :: Text), "signedTotal" .= percentValue total]
+    OrderAboveCapacity capacity indications ->
+      object
+        [ "status" .= ("orderAboveCapacity" :: Text)
+        , "capacitySecured" .= percentValue capacity
+        , "indicationTotal" .= percentValue indications
+        ]

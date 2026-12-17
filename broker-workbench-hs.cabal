@@ -84,6 +84,8 @@ library
         Workbench.Sov.Import
         Workbench.Api
         Workbench.Api.Json
+        Workbench.Api.Gates
+        Workbench.Api.PostBind
 
     -- Modules included in this library but not exported.
     -- other-modules:

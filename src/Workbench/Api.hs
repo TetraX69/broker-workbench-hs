@@ -31,6 +31,10 @@ module Workbench.Api
   , quoteCalculateHandler
   , quoteFromInForceHandler
   , claimsRecoverHandler
+  , endorseHandler
+  , finalCheckHandler
+  , changeAfterFinalHandler
+  , apiReplyHandler
   ) where
 
 import Data.Aeson
@@ -45,7 +49,7 @@ import Data.Aeson
   )
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KeyMap
-import Data.Aeson.Types (JSONPathElement (Index, Key), Parser, parseEither, (<?>))
+import Data.Aeson.Types (Parser)
 import Data.ByteString (ByteString)
 import Data.List (nub)
 import qualified Data.Map.Strict as Map
@@ -54,7 +58,6 @@ import Data.Scientific (FPFormat (Fixed), Scientific, formatScientific)
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Time (Day)
-import Data.Foldable (toList)
 import Data.String (fromString)
 import Network.HTTP.Types (Status, status400, status404)
 import Network.Wai (Application, Middleware)
@@ -85,9 +88,11 @@ import Workbench.Sov.Import (SovImport (..), importSovText)
 import Workbench.Sov.Tiv
 import Workbench.Sov.Types
 import Workbench.Tax
-import Workbench.Validation (ValidationError (..), explain)
+import Workbench.Validation (ValidationError (..))
 
+import Workbench.Api.Gates (apiReplyHandler, changeAfterFinalHandler, finalCheckHandler)
 import Workbench.Api.Json
+import Workbench.Api.PostBind (endorseHandler)
 
 -- ---------------------------------------------------------------------------
 -- The server
@@ -153,10 +158,11 @@ routes = do
   post "/api/quote/calculate" (respond quoteCalculateHandler)
   post "/api/quote/from-inforce" (respond quoteFromInForceHandler)
   post "/api/claims/recover" (respond claimsRecoverHandler)
+  post "/api/postbind/endorse" (respond endorseHandler)
+  post "/api/placement/final-check" (respond finalCheckHandler)
+  post "/api/placement/change-after-final" (respond changeAfterFinalHandler)
+  post "/api/placement/api-reply" (respond apiReplyHandler)
   notFound (refusalReply status404 ["There is no such endpoint."])
-
--- | An endpoint: the request body in, plain-English refusals or a reply out.
-type Handler = Value -> Either [Text] Value
 
 -- | Read the body as JSON, run the endpoint, and write the reply.
 respond :: Handler -> ActionM ()
@@ -184,39 +190,6 @@ healthReply = okWith ["status" .= ("ok" :: Text), "engineVersion" .= engineVersi
 
 -- ---------------------------------------------------------------------------
 -- Reading requests
-
--- | Run a reader over the request, turning a failure into a refusal.
-readRequest :: (Value -> Parser request) -> Value -> Either [Text] request
-readRequest reader request =
-  case parseEither reader request of
-    Left problem -> Left [tidyParseMessage problem]
-    Right found -> Right found
-
--- | Turn an engine refusal into the endpoint's own refusal list.
-engineRefusal :: (problem -> ValidationError) -> Either problem value -> Either [Text] value
-engineRefusal wrap result =
-  case result of
-    Left problem -> Left [explain (wrap problem)]
-    Right value -> Right value
-
--- | A list of things read one by one from an array field.
-listAt :: Object -> Text -> (Value -> Parser item) -> Parser [item]
-listAt obj name reader = do
-  found <- obj .:? Key.fromText name
-  case found of
-    Nothing -> pure []
-    Just (Array items) ->
-      -- Name the position of the item in any refusal, e.g. "lines[1]".
-      (traverse (\(position, item) -> reader item <?> Index position) (zip [0 ..] (toList items))) <?> Key (Key.fromText name)
-    Just _ -> fail (T.unpack (name <> " must be a list."))
-
--- | A required array field.
-requiredListAt :: Object -> Text -> (Value -> Parser item) -> Parser [item]
-requiredListAt obj name reader = do
-  items <- listAt obj name reader
-  if null items && not (KeyMap.member (Key.fromText name) obj)
-    then fail (T.unpack ("'" <> name <> "' is required."))
-    else pure items
 
 -- ---------------------------------------------------------------------------
 -- POST /api/sov/import
@@ -366,45 +339,6 @@ reconciliationValue reconciliation =
 -- ---------------------------------------------------------------------------
 -- Lines
 
--- | Read one market's line. @signed@ is optional; when given, it is signed by
--- hand as of the given day.
-readLine :: Day -> Value -> Parser Line
-readLine asOf =
-  withObject "line" $ \obj -> do
-    market <- obj .: "market"
-    roleWord <- obj .: "role"
-    role <- parseRole roleWord
-    written <- shareAt obj "written"
-    firmnessWord <- obj .:? "firmness"
-    validUntil <- obj .:? "validUntil"
-    signed <- optShareAt obj "signed"
-    started <- refuse LineProblem (mkLine market role written)
-    withFirmness <- case firmnessWord of
-      Nothing -> pure started
-      Just word -> do
-        firmness <- parseFirmness word
-        refuse LineProblem (setFirmness firmness started)
-    withDate <- case validUntil of
-      Nothing -> pure withFirmness
-      Just day -> refuse LineProblem (setValidUntil (Just day) withFirmness)
-    case signed of
-      Nothing -> pure withDate
-      Just share -> refuse LineProblem (signByHand asOf share withDate)
-
--- | A line as the reply shows it.
-lineValue :: Line -> Value
-lineValue line =
-  object
-    [ "market" .= lineMarket line
-    , "role" .= roleText (lineRole line)
-    , "written" .= percentValue (lineWritten line)
-    , "signed" .= percentValue (lineSigned line)
-    , "signedByHand" .= lineSignedByHand line
-    , "firmness" .= firmnessText (lineFirmness line)
-    , "validUntil" .= lineValidUntil line
-    , "status" .= statusText (lineStatus line)
-    ]
-
 -- ---------------------------------------------------------------------------
 -- POST /api/placement/sign
 
@@ -436,47 +370,8 @@ readSignRequest =
     marketLines <- requiredListAt obj "lines" (readLine asOf)
     pure (asOf, order, marketLines)
 
--- | Whether the placement is signed to its order.
-orderCheckValue :: OrderCheck -> Value
-orderCheckValue check =
-  case check of
-    SignedToOrder -> object ["status" .= ("signedToOrder" :: Text)]
-    NotSignedToOrder total -> object ["status" .= ("notSignedToOrder" :: Text), "signedTotal" .= percentValue total]
-    OrderAboveCapacity capacity indications ->
-      object
-        [ "status" .= ("orderAboveCapacity" :: Text)
-        , "capacitySecured" .= percentValue capacity
-        , "indicationTotal" .= percentValue indications
-        ]
-
 -- ---------------------------------------------------------------------------
 -- Layers
-
--- | Read a layer: type, limit, attachment and (optionally) its slice share.
-readLayer :: Value -> Parser Layer
-readLayer =
-  withObject "layer" $ \obj -> do
-    typeWord <- obj .: "type"
-    kind <- parseLayerTypeWord typeWord
-    limit <- moneyAt obj "limit"
-    attachment <- moneyAtOr obj "attachment"
-    share <- optShareAt obj "sliceShare"
-    started <- refuse LayerProblem (mkLayer kind limit attachment)
-    case share of
-      Nothing -> pure started
-      Just sliceShare -> refuse LayerProblem (setLayerSliceShare sliceShare started)
-
--- | A layer as the reply shows it.
-layerValue :: Layer -> Value
-layerValue layer =
-  object
-    [ "type" .= layerTypeLabel (layerType layer)
-    , "limit" .= moneyValue (layerLimit layer)
-    , "attachment" .= moneyValue (layerAttachment layer)
-    , "top" .= moneyValue (layerTop layer)
-    , "sliceShare" .= percentValue (layerSliceShare layer)
-    , "effectiveLimit" .= moneyValue (effectiveLayerLimit layer)
-    ]
 
 -- ---------------------------------------------------------------------------
 -- The quote request, shared by the two quote endpoints

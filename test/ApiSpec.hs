@@ -172,6 +172,11 @@ spec = do
   quoteSpec application
   inForceSpec application
   claimsSpec application
+  finalCheckSpec application
+  changeAfterFinalSpec application
+  apiReplySpec application
+  endorseSpec application
+  aliasSpec application
   corsSpec
 
 healthSpec :: Application -> Spec
@@ -561,6 +566,345 @@ claimsSpec application =
       -- 2% of the 20,000,000 building value: 400,000.
       numberAt ["claim", "deductibleBorne"] (replyJson response) `shouldBe` Just 400000
       at ["reconciles"] (replyJson response) `shouldBe` Just (Bool True)
+
+
+-- ---------------------------------------------------------------------------
+-- Step 24: governance gates and post-bind
+
+-- | Two firm lines signed 60/40 on a $25M primary layer, as JSON text.
+gridLines :: Text
+gridLines =
+  "\"lines\":[{\"market\":\"Lead Co\",\"role\":\"lead\",\"written\":60,\"signed\":60},\
+  \{\"market\":\"Follow Co\",\"role\":\"follow\",\"written\":40,\"signed\":40}]"
+
+-- | The MRC of the governance tests, as JSON text.
+gridMrc :: Text
+gridMrc =
+  "{\"id\":\"MRC-1\",\"layer\":{\"type\":\"Primary\",\"limit\":25000000,\"attachment\":0},\"order\":100," <> gridLines <> "}"
+
+brokerAnn :: Text
+brokerAnn = "{\"id\":1,\"name\":\"Ann\",\"role\":\"broker\"}"
+
+managerBo :: Text
+managerBo = "{\"id\":2,\"name\":\"Bo\",\"role\":\"accountManager\"}"
+
+-- | Build a request body from text.
+bodyText :: Text -> Value
+bodyText text = jsonOf (LazyBytes.fromStrict (TextEncoding.encodeUtf8 text))
+
+finalCheckSpec :: Application -> Spec
+finalCheckSpec application =
+  describe "POST /api/placement/final-check" $ do
+    it "says the grid may be marked Final when it is signed to order" $ do
+      response <-
+        postJson application "/api/placement/final-check" $
+          bodyText ("{\"user\":" <> brokerAnn <> ",\"today\":\"2027-01-01\",\"screening\":\"noMatch\",\"mrcs\":[" <> gridMrc <> "]}")
+      simpleStatus response `shouldBe` status200
+      at ["readyToMarkFinal"] (replyJson response) `shouldBe` Just (Bool True)
+      textAt ["mrcs"] (replyJson response) `shouldBe` Nothing
+      length (listAt ["mrcs"] (replyJson response)) `shouldBe` 1
+    it "gives every blocker at once, not just the first" $ do
+      let thin = "{\"id\":\"MRC-2\",\"layer\":{\"type\":\"Primary\",\"limit\":25000000,\"attachment\":0},\"order\":100,\"lines\":[]}"
+      response <-
+        postJson application "/api/placement/final-check" $
+          bodyText ("{\"user\":" <> brokerAnn <> ",\"today\":\"2027-01-01\",\"screening\":\"noMatch\",\"mrcs\":[" <> gridMrc <> "," <> thin <> "]}")
+      shouldBeRefusal response
+      length (errorsOf response) `shouldSatisfy` (>= 2)
+    it "refuses a user whose role may not mark a grid Final" $ do
+      response <-
+        postJson application "/api/placement/final-check" $
+          bodyText ("{\"user\":{\"id\":3,\"name\":\"Ro\",\"role\":\"readOnly\"},\"today\":\"2027-01-01\",\"mrcs\":[" <> gridMrc <> "]}")
+      shouldBeRefusal response
+      map (T.isInfixOf "cannot do this") (errorsOf response) `shouldBe` [True]
+    it "refuses a screening word it does not know, listing the ones it does" $ do
+      response <-
+        postJson application "/api/placement/final-check" $
+          bodyText ("{\"user\":" <> brokerAnn <> ",\"today\":\"2027-01-01\",\"screening\":\"maybe\",\"mrcs\":[" <> gridMrc <> "]}")
+      shouldBeRefusal response
+      map (T.isInfixOf "noMatch") (errorsOf response) `shouldBe` [True]
+
+changeBody :: Text -> Text -> Text
+changeBody reason changes =
+  "{\"user\":" <> brokerAnn <> ",\"today\":\"2027-02-01\",\"inception\":\"2027-03-01\",\"mrc\":" <> gridMrc
+    <> ",\"reason\":\"" <> reason <> "\",\"changes\":[" <> changes <> "]}"
+
+clearBody :: Text -> Text -> Text
+clearBody user note =
+  "{\"action\":\"clear\",\"user\":" <> user <> ",\"today\":\"2027-02-02\",\"mrc\":" <> gridMrc
+    <> ",\"flag\":{\"by\":1,\"on\":\"2027-02-01\",\"reason\":\"Follow reduces\"},\"note\":\"" <> note <> "\"}"
+
+changeAfterFinalSpec :: Application -> Spec
+changeAfterFinalSpec application =
+  describe "POST /api/placement/change-after-final" $ do
+    let lowerFollow = "{\"type\":\"edit\",\"line\":1,\"edit\":{\"signed\":30}},{\"type\":\"edit\",\"line\":1,\"edit\":{\"written\":30}}"
+    it "applies the change, raises the flag and writes the audit entries" $ do
+      response <- postJson application "/api/placement/change-after-final" (bodyText (changeBody "Follow reduces" lowerFollow))
+      simpleStatus response `shouldBe` status200
+      numberAt ["flag", "by"] (replyJson response) `shouldBe` Just 1
+      textAt ["flag", "reason"] (replyJson response) `shouldBe` Just "Follow reduces"
+      length (listAt ["audit", "entries"] (replyJson response)) `shouldBe` 2
+      textAt ["audit", "conditions"] (replyJson response) `shouldBe` Nothing
+      numberAt ["lines"] (replyJson response) `shouldBe` Nothing
+      fmap (\line -> numberAt ["written"] line) (safeFirst (drop 1 (listAt ["lines"] (replyJson response)))) `shouldBe` Just (Just 30)
+      textAt ["orderCheck", "status"] (replyJson response) `shouldBe` Just "orderAboveCapacity"
+    it "refuses a change with no reason" $ do
+      response <- postJson application "/api/placement/change-after-final" (bodyText (changeBody "" lowerFollow))
+      shouldBeRefusal response
+      map (T.isInfixOf "needs a reason") (errorsOf response) `shouldBe` [True]
+    it "refuses a change that would leave the signed share above the written share" $ do
+      response <-
+        postJson application "/api/placement/change-after-final" $
+          bodyText (changeBody "Follow reduces" "{\"type\":\"edit\",\"line\":1,\"edit\":{\"written\":30}}")
+      shouldBeRefusal response
+    it "refuses a direct edit to the locked terms of an API line" $ do
+      let apiMrc =
+            "{\"id\":\"MRC-1\",\"layer\":{\"type\":\"Primary\",\"limit\":25000000,\"attachment\":0},\"order\":100,\
+            \\"lines\":[{\"market\":\"Api Co\",\"role\":\"lead\",\"written\":100,\"signed\":100,\"channel\":\"api\",\"validUntil\":\"2027-04-01\"}]}"
+          body =
+            "{\"user\":" <> brokerAnn <> ",\"today\":\"2027-02-01\",\"inception\":\"2027-03-01\",\"mrc\":" <> apiMrc
+              <> ",\"reason\":\"Try it\",\"changes\":[{\"type\":\"edit\",\"line\":0,\"edit\":{\"validUntil\":\"2027-05-01\"}}]}"
+      response <- postJson application "/api/placement/change-after-final" (bodyText body)
+      shouldBeRefusal response
+      map (T.isInfixOf "locked") (errorsOf response) `shouldBe` [True]
+    it "will not let the person who made the change clear its flag" $ do
+      response <- postJson application "/api/placement/change-after-final" (bodyText (clearBody brokerAnn "Looks right"))
+      shouldBeRefusal response
+      map (T.isInfixOf "cannot clear the flag") (errorsOf response) `shouldBe` [True]
+    it "lets a second user clear the flag, with an audit record" $ do
+      response <- postJson application "/api/placement/change-after-final" (bodyText (clearBody managerBo "Looks right"))
+      simpleStatus response `shouldBe` status200
+      at ["flag"] (replyJson response) `shouldBe` Just Null
+      numberAt ["audit", "clearedBy"] (replyJson response) `shouldBe` Just 2
+      textAt ["audit", "note"] (replyJson response) `shouldBe` Just "Looks right"
+      numberAt ["audit", "flagWas", "by"] (replyJson response) `shouldBe` Just 1
+    it "refuses a clearance with a blank review note" $ do
+      response <- postJson application "/api/placement/change-after-final" (bodyText (clearBody managerBo "   "))
+      shouldBeRefusal response
+      map (T.isInfixOf "review note") (errorsOf response) `shouldBe` [True]
+    it "refuses a clearance by a role that may not review" $ do
+      response <-
+        postJson application "/api/placement/change-after-final" $
+          bodyText (clearBody "{\"id\":3,\"name\":\"Ro\",\"role\":\"readOnly\"}" "Looks right")
+      shouldBeRefusal response
+
+apiLine :: Text
+apiLine =
+  "{\"market\":\"Api Co\",\"role\":\"lead\",\"written\":60,\"signed\":50,\"channel\":\"api\",\"validUntil\":\"2027-02-01\"}"
+
+apiReplySpec :: Application -> Spec
+apiReplySpec application =
+  describe "POST /api/placement/api-reply" $ do
+    it "caps a signed share that the insurer's lower reply no longer supports, and asks for a re-check" $ do
+      response <-
+        postJson application "/api/placement/api-reply" $
+          bodyText ("{\"asOf\":\"2027-01-01\",\"line\":" <> apiLine <> ",\"reply\":{\"written\":40,\"firmness\":\"firm\",\"validUntil\":\"2027-03-01\"}}")
+      simpleStatus response `shouldBe` status200
+      numberAt ["line", "written"] (replyJson response) `shouldBe` Just 40
+      numberAt ["line", "signed"] (replyJson response) `shouldBe` Just 40
+      textAt ["line", "validUntil"] (replyJson response) `shouldBe` Just "2027-03-01"
+      at ["needsSigningRecheck"] (replyJson response) `shouldBe` Just (Bool True)
+      map (textAt ["type"]) (listAt ["effects"] (replyJson response)) `shouldBe` [Just "signedShareCapped"]
+    it "leaves the signed share alone when the reply still covers it" $ do
+      response <-
+        postJson application "/api/placement/api-reply" $
+          bodyText ("{\"asOf\":\"2027-01-01\",\"line\":" <> apiLine <> ",\"reply\":{\"written\":80,\"firmness\":\"firm\",\"validUntil\":\"2027-03-01\"}}")
+      simpleStatus response `shouldBe` status200
+      numberAt ["line", "signed"] (replyJson response) `shouldBe` Just 50
+      at ["needsSigningRecheck"] (replyJson response) `shouldBe` Just (Bool False)
+    it "clears the signed share when the insurer downgrades the line to an indication" $ do
+      response <-
+        postJson application "/api/placement/api-reply" $
+          bodyText ("{\"asOf\":\"2027-01-01\",\"line\":" <> apiLine <> ",\"reply\":{\"written\":60,\"firmness\":\"indication\",\"validUntil\":\"2027-03-01\"}}")
+      simpleStatus response `shouldBe` status200
+      numberAt ["line", "signed"] (replyJson response) `shouldBe` Just 0
+      textAt ["line", "firmness"] (replyJson response) `shouldBe` Just "indication"
+      at ["needsSigningRecheck"] (replyJson response) `shouldBe` Just (Bool True)
+    it "records an electronic decline: declined, no signed share, reason kept" $ do
+      response <-
+        postJson application "/api/placement/api-reply" $
+          bodyText ("{\"asOf\":\"2027-01-01\",\"line\":" <> apiLine <> ",\"decline\":{\"reason\":\"Out of appetite\"}}")
+      simpleStatus response `shouldBe` status200
+      textAt ["line", "status"] (replyJson response) `shouldBe` Just "declined"
+      numberAt ["line", "signed"] (replyJson response) `shouldBe` Just 0
+      textAt ["line", "declineReason"] (replyJson response) `shouldBe` Just "Out of appetite"
+      at ["needsSigningRecheck"] (replyJson response) `shouldBe` Just (Bool True)
+    it "refuses a reply on a typed line" $ do
+      response <-
+        postJson application "/api/placement/api-reply" $
+          bodyText
+            "{\"asOf\":\"2027-01-01\",\"line\":{\"market\":\"Typed Co\",\"role\":\"lead\",\"written\":60},\
+            \\"reply\":{\"written\":40,\"firmness\":\"firm\",\"validUntil\":\"2027-03-01\"}}"
+      shouldBeRefusal response
+    it "refuses a decline on a typed line" $ do
+      response <-
+        postJson application "/api/placement/api-reply" $
+          bodyText "{\"asOf\":\"2027-01-01\",\"line\":{\"market\":\"Typed Co\",\"role\":\"lead\",\"written\":60},\"decline\":{}}"
+      shouldBeRefusal response
+    it "refuses a request that sends both a reply and a decline, or neither" $ do
+      both <-
+        postJson application "/api/placement/api-reply" $
+          bodyText
+            ( "{\"asOf\":\"2027-01-01\",\"line\":" <> apiLine
+                <> ",\"reply\":{\"written\":40,\"firmness\":\"firm\",\"validUntil\":\"2027-03-01\"},\"decline\":{}}"
+            )
+      neither <- postJson application "/api/placement/api-reply" (bodyText ("{\"asOf\":\"2027-01-01\",\"line\":" <> apiLine <> "}"))
+      shouldBeRefusal both
+      shouldBeRefusal neither
+    it "refuses an API line with no valid-until date" $ do
+      response <-
+        postJson application "/api/placement/api-reply" $
+          bodyText
+            "{\"asOf\":\"2027-01-01\",\"line\":{\"market\":\"Api Co\",\"role\":\"lead\",\"written\":60,\"channel\":\"api\"},\"decline\":{}}"
+      shouldBeRefusal response
+      map (T.isInfixOf "validUntil") (errorsOf response) `shouldBe` [True]
+
+-- | A bound $25M xs $25M layer, 20% slice, $1M premium for 100%, 60/40 lines.
+endorseBody :: Text -> Text
+endorseBody steps =
+  "{\"placementId\":\"PL-1\",\"today\":\"2027-06-01\",\"inception\":\"2027-01-01\",\"expiry\":\"2027-12-31\",\
+  \\"users\":[" <> brokerAnn <> "," <> managerBo <> "],\
+  \\"bound\":[{\"id\":\"MRC-1\",\"currency\":\"USD\",\
+  \\"layer\":{\"type\":\"Excess of Loss\",\"limit\":25000000,\"attachment\":25000000,\"sliceShare\":20},\
+  \\"premium\":1000000,\"brokeragePercent\":10,\
+  \\"lines\":[{\"id\":\"L1\",\"market\":\"Lead Co\",\"role\":\"lead\",\"written\":60,\"signed\":60},\
+  \{\"id\":\"L2\",\"market\":\"Follow Co\",\"role\":\"follow\",\"written\":40,\"signed\":40}]}],\
+  \\"steps\":[" <> steps <> "]}"
+
+-- | The steps that raise and complete a slice-share endorsement from 20% to 30%.
+sliceSteps :: Text
+sliceSteps =
+  "{\"by\":1,\"action\":\"raise\",\"type\":\"limits\",\"description\":\"Raise slice\",\"reason\":\"Client asked\",\
+  \\"effective\":\"2027-06-15\",\"mrcs\":[\"MRC-1\"]},\
+  \{\"by\":1,\"action\":\"edit\",\"raise\":0,\"mrc\":\"MRC-1\",\"edit\":{\"detail\":{\"sliceShare\":30}}},\
+  \{\"by\":1,\"action\":\"edit\",\"raise\":0,\"mrc\":\"MRC-1\",\"edit\":{\"premium\":{\"type\":\"additional\",\"amount\":50000}}},\
+  \{\"by\":1,\"action\":\"edit\",\"raise\":0,\"mrc\":\"MRC-1\",\"edit\":{\"basis\":\"leaderOnly\"}},\
+  \{\"by\":1,\"action\":\"submit\",\"raise\":0,\"mrc\":\"MRC-1\"}"
+
+-- | The two steps that review it (by someone else) and agree it.
+agreeSteps :: Text
+agreeSteps =
+  ",{\"by\":2,\"action\":\"review\",\"raise\":0,\"mrc\":\"MRC-1\"},\
+  \{\"by\":2,\"action\":\"confirm\",\"raise\":0,\"mrc\":\"MRC-1\",\"platform\":\"ppl\"}"
+
+endorseSpec :: Application -> Spec
+endorseSpec application =
+  describe "POST /api/postbind/endorse" $ do
+    it "returns the as-bound figures when there are no steps yet" $ do
+      response <- postJson application "/api/postbind/endorse" (bodyText (endorseBody ""))
+      simpleStatus response `shouldBe` status200
+      numberAt ["period", "premium", "amount"] (replyJson response) `shouldBe` Just 1000000
+      fmap (numberAt ["sliceShare"]) (safeFirst (listAt ["mrcs"] (replyJson response))) `shouldBe` Just (Just 20)
+      listAt ["tasks"] (replyJson response) `shouldBe` []
+    it "signals a peer-review task for a submitted endorsement, naming who may review it" $ do
+      response <- postJson application "/api/postbind/endorse" (bodyText (endorseBody sliceSteps))
+      simpleStatus response `shouldBe` status200
+      map (textAt ["task"]) (listAt ["tasks"] (replyJson response)) `shouldBe` [Just "peerReview"]
+      map (listAt ["reviewers"]) (listAt ["tasks"] (replyJson response)) `shouldBe` [[Number 2]]
+      -- Nothing is agreed yet, so nothing is in force yet.
+      fmap (numberAt ["sliceShare"]) (safeFirst (listAt ["mrcs"] (replyJson response))) `shouldBe` Just (Just 20)
+    it "puts an agreed slice-share endorsement into the in-force figures" $ do
+      response <- postJson application "/api/postbind/endorse" (bodyText (endorseBody (sliceSteps <> agreeSteps)))
+      simpleStatus response `shouldBe` status200
+      let figures = safeFirst (listAt ["mrcs"] (replyJson response))
+      fmap (numberAt ["sliceShare"]) figures `shouldBe` Just (Just 30)
+      fmap (numberAt ["effectiveLimit"]) figures `shouldBe` Just (Just 7500000)
+      fmap (numberAt ["endorsementPremium"]) figures `shouldBe` Just (Just 50000)
+      fmap (numberAt ["premium"]) figures `shouldBe` Just (Just 1050000)
+      fmap (numberAt ["earnings"]) figures `shouldBe` Just (Just 105000)
+      numberAt ["period", "agreedEndorsements"] (replyJson response) `shouldBe` Just 1
+      listAt ["tasks"] (replyJson response) `shouldBe` []
+    it "leaves a user who may not review off the list of reviewers" $ do
+      let readOnly = "{\"id\":3,\"name\":\"Ro\",\"role\":\"readOnly\"}"
+          body = T.replace (managerBo <> "]") (managerBo <> "," <> readOnly <> "]") (endorseBody sliceSteps)
+      response <- postJson application "/api/postbind/endorse" (bodyText body)
+      simpleStatus response `shouldBe` status200
+      map (listAt ["reviewers"]) (listAt ["tasks"] (replyJson response)) `shouldBe` [[Number 2]]
+    it "asks for the agreement to be confirmed once the review is done" $ do
+      let reviewOnly = ",{\"by\":2,\"action\":\"review\",\"raise\":0,\"mrc\":\"MRC-1\"}"
+      response <- postJson application "/api/postbind/endorse" (bodyText (endorseBody (sliceSteps <> reviewOnly)))
+      simpleStatus response `shouldBe` status200
+      map (textAt ["task"]) (listAt ["tasks"] (replyJson response)) `shouldBe` [Just "confirmAgreement"]
+    it "shows no premium split for an endorsement that is not yet agreed" $ do
+      response <- postJson application "/api/postbind/endorse" (bodyText (endorseBody sliceSteps))
+      listAt ["premiumSplits"] (replyJson response) `shouldBe` []
+    it "dates a step with its own 'on' day when it has one, and today when it has not" $ do
+      let datedConfirm = T.replace "\"platform\":\"ppl\"" "\"platform\":\"ppl\",\"on\":\"2027-06-10\"" agreeSteps
+      response <- postJson application "/api/postbind/endorse" (bodyText (endorseBody (sliceSteps <> datedConfirm)))
+      simpleStatus response `shouldBe` status200
+      let endorsements = concatMap (listAt ["endorsements"]) (listAt ["changes"] (replyJson response))
+      map (textAt ["reviewedAt"]) endorsements `shouldBe` [Just "2027-06-01"]
+      map (textAt ["confirmedAt"]) endorsements `shouldBe` [Just "2027-06-10"]
+    it "records the before and after slice share" $ do
+      response <- postJson application "/api/postbind/endorse" (bodyText (endorseBody (sliceSteps <> agreeSteps)))
+      let history = concatMap (listAt ["history"]) (listAt ["sliceShareHistory"] (replyJson response))
+      map (numberAt ["before"]) history `shouldBe` [Just 20]
+      map (numberAt ["after"]) history `shouldBe` [Just 30]
+    it "splits the additional premium across the lines to the cent" $ do
+      response <- postJson application "/api/postbind/endorse" (bodyText (endorseBody (sliceSteps <> agreeSteps)))
+      let split = concatMap (listAt ["lines"]) (listAt ["premiumSplits"] (replyJson response))
+      map (textAt ["market"]) split `shouldBe` [Just "Lead Co", Just "Follow Co"]
+      map (numberAt ["amount"]) split `shouldBe` [Just 30000, Just 20000]
+    it "will not let the raiser review their own endorsement, and says which step failed" $ do
+      response <-
+        postJson application "/api/postbind/endorse" $
+          bodyText (endorseBody (sliceSteps <> ",{\"by\":1,\"action\":\"review\",\"raise\":0,\"mrc\":\"MRC-1\"}"))
+      shouldBeRefusal response
+      map (T.isPrefixOf "Step 6") (errorsOf response) `shouldBe` [True]
+    it "refuses a step by a user who is not in the list" $ do
+      response <-
+        postJson application "/api/postbind/endorse" $
+          bodyText (endorseBody "{\"by\":9,\"action\":\"raise\",\"type\":\"wording\",\"description\":\"x\",\"reason\":\"y\",\"effective\":\"2027-06-15\",\"mrcs\":[\"MRC-1\"]}")
+      shouldBeRefusal response
+      map (T.isInfixOf "no user number 9") (errorsOf response) `shouldBe` [True]
+    it "refuses a step that points at a raise that has not happened" $ do
+      response <-
+        postJson application "/api/postbind/endorse" $
+          bodyText (endorseBody "{\"by\":1,\"action\":\"submit\",\"raise\":3,\"mrc\":\"MRC-1\"}")
+      shouldBeRefusal response
+    it "refuses an action word it does not know, listing the ones it does" $ do
+      response <-
+        postJson application "/api/postbind/endorse" $
+          bodyText (endorseBody "{\"by\":1,\"action\":\"approve\",\"raise\":0,\"mrc\":\"MRC-1\"}")
+      shouldBeRefusal response
+      map (T.isInfixOf "withdraw") (errorsOf response) `shouldBe` [True]
+    it "refuses to raise a change on an MRC that was never bound" $ do
+      response <-
+        postJson application "/api/postbind/endorse" $
+          bodyText (endorseBody "{\"by\":1,\"action\":\"raise\",\"type\":\"wording\",\"description\":\"x\",\"reason\":\"y\",\"effective\":\"2027-06-15\",\"mrcs\":[\"MRC-9\"]}")
+      shouldBeRefusal response
+    it "feeds straight into /api/quote/from-inforce for an endorsement quote" $ do
+      endorsed <- postJson application "/api/postbind/endorse" (bodyText (endorseBody (sliceSteps <> agreeSteps)))
+      let quoteRequest =
+            Object
+              ( KeyMap.fromList
+                  [ ("currency", String "USD")
+                  , ("asOf", String "2027-06-15")
+                  , ("mrcs", toJSON (listAt ["mrcs"] (replyJson endorsed)))
+                  , ("tax", jsonOf "{\"type\":\"surplusLines\",\"homeState\":\"FL\",\"inception\":\"2027-01-01\"}")
+                  ]
+              )
+      response <- postJson application "/api/quote/from-inforce" quoteRequest
+      simpleStatus response `shouldBe` status200
+      numberAt ["quote", "grossPlacedPremium"] (replyJson response) `shouldBe` Just 1050000
+      fmap (numberAt ["effectiveLimit"]) (safeFirst (listAt ["quote", "mrcLayerFigures"] (replyJson response))) `shouldBe` Just (Just 7500000)
+      -- $1,050,000 on a $7.5M participating limit is a 14% rate on line.
+      fmap (numberAt ["rateOnLine"]) (safeFirst (listAt ["quote", "mrcLayerFigures"] (replyJson response))) `shouldBe` Just (Just 14)
+
+-- | The heading "Business Income Value" is read as Business Income.
+aliasSpec :: Application -> Spec
+aliasSpec application =
+  describe "SOV heading aliases" $ do
+    it "reads 'Business Income Value' as Business Income" $ do
+      response <-
+        postJson
+          application
+          "/api/sov/import"
+          ( jsonOf
+              "{\"csv\":\"Location Name,Address,Building Value,Contents Value,Business Income Value\\nPlant 1,1 Main St,1000000,500000,250000\\n\"}"
+          )
+      simpleStatus response `shouldBe` status200
+      numberAt ["summary", "tiv"] (replyJson response) `shouldBe` Just 1750000
+      length (listAt ["warnings"] (replyJson response)) `shouldBe` 0
 
 corsSpec :: Spec
 corsSpec =
