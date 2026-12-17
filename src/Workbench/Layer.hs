@@ -36,8 +36,10 @@ module Workbench.Layer
   , layerCurrency
   , setLayerCurrency
   , layerWarnings
+  , towerWarnings
     -- * Slice share
   , layerSliceShare
+  , effectiveLayerLimit
   , setLayerSliceShare
   , sliceSegments
   , layerCoversSegment
@@ -112,6 +114,10 @@ data LayerError
 -- | A layer that is allowed but worth a second look. Amber, never a refusal.
 data LayerWarning
   = ExcessOfLossAttachesAtZero
+  | SliceUnderSubscribed Money Money Percent
+  -- ^ A covered band of the tower (from, to) where the layers covering it
+  -- take less than 100% of the loss between them, and the total they take.
+  -- The rest of the loss in that band stays with the insured.
   deriving (Eq, Show)
 
 -- | Build a layer from the type the broker selected, the limit and the
@@ -182,6 +188,12 @@ setLayerSliceShare :: Percent -> Layer -> Either LayerError Layer
 setLayerSliceShare share layer
   | percentPoints share <= 0 || percentPoints share > 100 = Left (SliceShareOutOfRange share)
   | otherwise = Right (layer {layerStoredSliceShare = share})
+
+-- | The limit the layer actually participates in: its limit times its slice
+-- share, to the cent. A 20% Quota Share across 50,000,000 participates in
+-- 10,000,000. A layer at 100% is unchanged. Rate on line is worked on this.
+effectiveLayerLimit :: Layer -> Money
+effectiveLayerLimit layer = roundToCents (moneyTimesPercent (layerLimit layer) (layerSliceShare layer))
 
 -- | The tower cut into slices at every attachment point and every top: each
 -- pair is a band of the loss that no layer boundary crosses. Lowest first.
@@ -276,3 +288,27 @@ programmeTotal accountCurrency layers =
     NoCurrency -> NoLayers
     SingleCurrency currency -> InOneCurrency currency (programmeLimit layers)
     MixedCurrencies -> MixedNotConverted
+
+-- | Amber notes about a whole tower: each covered band where the layers'
+-- shares add up to less than 100%, for example a 20% Quota Share and a 70%
+-- Primary on the same 25,000,000 (90%). The tower is still allowed; the
+-- missing share stays with the insured. A gap with no layer at all is not
+-- reported here, and neighbouring bands with the same total are one note.
+towerWarnings :: [Layer] -> [LayerWarning]
+towerWarnings layers = [SliceUnderSubscribed from to total | (from, to, total) <- mergeBands underBands]
+  where
+    underBands :: [(Money, Money, Percent)]
+    underBands =
+      [ (from, to, total)
+      | segment@(from, to) <- sliceSegments layers
+      , let covering = [layerSliceShare layer | layer <- layers, layerCoversSegment segment layer]
+      , not (null covering)
+      , let total = sumPercent covering
+      , total < Percent 100
+      ]
+
+    mergeBands :: [(Money, Money, Percent)] -> [(Money, Money, Percent)]
+    mergeBands ((from1, to1, total1) : (from2, to2, total2) : rest)
+      | to1 == from2 && total1 == total2 = mergeBands ((from1, to2, total1) : rest)
+      | otherwise = (from1, to1, total1) : mergeBands ((from2, to2, total2) : rest)
+    mergeBands bands = bands

@@ -155,6 +155,7 @@ test-suite broker-workbench-hs-test
         TaxSpec
         ClearFlagSpec
         HybridTowerSpec
+        SlicePricingSpec
         QuoteTotalSpec
         ClaimRecoverySpec
         MultiPerilSpec

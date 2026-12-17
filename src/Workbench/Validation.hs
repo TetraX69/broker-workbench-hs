@@ -124,6 +124,9 @@ explain problem =
     LayerProblem err -> explainLayer err
     LayerNote ExcessOfLossAttachesAtZero ->
       "An Excess of Loss layer normally attaches above nil. Check the layer type or the attachment point. Nothing is blocked."
+    LayerNote (SliceUnderSubscribed from to total) ->
+      "The layers covering " <> renderMoney from <> " to " <> renderMoney to <> " take " <> renderPercent total
+        <> " of the loss between them. The rest stays with the insured. Nothing is blocked."
     LineProblem err -> explainLine err
     SigningProblem err -> explainSigning err
     PricingProblem err -> explainPricing err

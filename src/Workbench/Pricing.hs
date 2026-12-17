@@ -44,6 +44,7 @@ module Workbench.Pricing
   , earnings
     -- * Rate on line
   , rateOnLine
+  , layerRateOnLine
     -- * Sections
   , DivisionCheck (..)
   , checkSectionDivision
@@ -51,6 +52,7 @@ module Workbench.Pricing
 
 import Data.Text (Text)
 import Workbench.Currency
+import Workbench.Layer
 import Workbench.Line
 import Workbench.Money
 
@@ -225,6 +227,13 @@ rateOnLine premium limit
   | limit <= zeroMoney = Nothing
   | otherwise =
       Just (roundPercentToFourPlaces (toRational (moneyAmount premium) * 100 / toRational (moneyAmount limit)))
+
+-- | Rate on line for a layer: the premium for the layer's participating slice
+-- over the limit it participates in ('effectiveLayerLimit'). A 20% Quota Share
+-- across 50,000,000 with a premium of 200,000 is 200,000 over 10,000,000, which
+-- is 2%, not 0.4%. A layer at 100% is just premium over limit.
+layerRateOnLine :: Money -> Layer -> Maybe Percent
+layerRateOnLine premium layer = rateOnLine premium (effectiveLayerLimit layer)
 
 -- | Do the sections add up to the MRC premium? Information only: a
 -- difference is an amber note and never stops anything.
