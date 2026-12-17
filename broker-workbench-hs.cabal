@@ -65,6 +65,7 @@ library
         Workbench.Signing
         Workbench.Pricing
         Workbench.Pricing.Renewal
+        Workbench.Render.Invoice
         Workbench.Permissions
         Workbench.Sanctions
         Workbench.Gates
@@ -159,6 +160,8 @@ test-suite broker-workbench-hs-test
         RenewalSpec
         CarrierNetSpec
         PolicyAggregateSpec
+        InvoiceFixtures
+        InvoiceSpec
         InForceSpec
         CurrencySpec
         IdentifiersSpec

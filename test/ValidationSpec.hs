@@ -18,6 +18,7 @@ import Workbench.Permissions
 import Workbench.PostBind
 import Workbench.Pricing
 import Workbench.Pricing.Renewal
+import Workbench.Render.Invoice (InvoiceError (..))
 import Workbench.QuoteTotal
 import Workbench.ClaimRecovery
 import Workbench.Signing
@@ -238,6 +239,19 @@ spec = do
       let text = explain (RenewalProblem (RenewalCurrencyMismatch USD CAD))
       text `shouldSatisfy` T.isInfixOf "USD"
       text `shouldSatisfy` T.isInfixOf "CAD"
+
+  describe "invoice refusals" $ do
+    it "explains every kind of invoice refusal in plain words" $ do
+      let day = fromGregorian 2026 6 15
+          texts =
+            map
+              explain
+              [ InvoiceProblem InvoiceClientIdMissing
+              , InvoiceProblem InvoicePlacementIdMissing
+              , InvoiceProblem InvoiceInsuredNameMissing
+              , InvoiceProblem (InvoicePolicyPeriodBackwards day (fromGregorian 2026 6 1))
+              ]
+      all (not . T.null) texts `shouldBe` True
 
   describe "claim refusals" $ do
     it "explains every kind of claim refusal in plain words" $ do

@@ -9,6 +9,7 @@ module Workbench
   , module Workbench.Line
   , module Workbench.Pricing
   , module Workbench.Pricing.Renewal
+  , module Workbench.Render.Invoice
   , module Workbench.Permissions
   , module Workbench.Sanctions
   , module Workbench.Gates
@@ -37,6 +38,7 @@ import Workbench.Sov.Import
 import Workbench.Sov.Tiv
 import Workbench.Pricing
 import Workbench.Pricing.Renewal
+import Workbench.Render.Invoice
 import Workbench.Permissions
 import Workbench.Sanctions
 import Workbench.Gates

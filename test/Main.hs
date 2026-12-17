@@ -26,6 +26,7 @@ import qualified ChangeAfterFinalSpec
 import qualified RenewalSpec
 import qualified CarrierNetSpec
 import qualified PolicyAggregateSpec
+import qualified InvoiceSpec
 import qualified TaxSpec
 import qualified ValidationSpec
 
@@ -58,3 +59,4 @@ main = do
     RenewalSpec.spec
     CarrierNetSpec.spec
     PolicyAggregateSpec.spec
+    InvoiceSpec.spec

@@ -43,6 +43,7 @@ import Workbench.QuoteTotal
 import Workbench.ClaimRecovery
 import Workbench.Pricing
 import Workbench.Pricing.Renewal
+import Workbench.Render.Invoice (InvoiceError (..))
 import Workbench.Sanctions
 import Workbench.Signing
 import Workbench.Tax
@@ -73,6 +74,7 @@ data ValidationError
   | QuoteProblem QuoteError
   | ClaimProblem ClaimError
   | RenewalProblem RenewalError
+  | InvoiceProblem InvoiceError
   deriving (Eq, Show)
 
 -- | How serious a finding is. Notes are amber ('SeverityWarning');
@@ -126,6 +128,7 @@ explain problem =
     SigningProblem err -> explainSigning err
     PricingProblem err -> explainPricing err
     RenewalProblem err -> explainRenewal err
+    InvoiceProblem err -> explainInvoice err
     DivisionNote difference ->
       "The sections add up to "
         <> renderMoney difference
@@ -185,6 +188,15 @@ explainPricing err =
     PremiumCannotBeNegative premium -> "A premium cannot be negative, but this one is " <> renderMoney premium <> "."
     BrokerageOutOfRange inner -> "Brokerage is a percentage of premium. " <> explainMoney inner
     AmountCannotBeNegative amount -> "A cap or fee cannot be negative, but this one is " <> renderMoney amount <> "."
+
+explainInvoice :: InvoiceError -> Text
+explainInvoice err =
+  case err of
+    InvoiceClientIdMissing -> "The invoice needs a client ID."
+    InvoicePlacementIdMissing -> "The invoice needs a placement ID."
+    InvoiceInsuredNameMissing -> "The invoice needs the insured's name."
+    InvoicePolicyPeriodBackwards inception expiry ->
+      "The policy period ends on " <> T.pack (show expiry) <> ", before it starts on " <> T.pack (show inception) <> "."
 
 explainRenewal :: RenewalError -> Text
 explainRenewal err =
