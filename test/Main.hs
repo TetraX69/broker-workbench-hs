@@ -24,6 +24,7 @@ import qualified ClaimRecoverySpec
 import qualified MultiPerilSpec
 import qualified ChangeAfterFinalSpec
 import qualified RenewalSpec
+import qualified CarrierNetSpec
 import qualified TaxSpec
 import qualified ValidationSpec
 
@@ -54,3 +55,4 @@ main = do
     MultiPerilSpec.spec
     ChangeAfterFinalSpec.spec
     RenewalSpec.spec
+    CarrierNetSpec.spec

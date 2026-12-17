@@ -408,6 +408,10 @@ explainQuote err =
     QuoteFeeNameMissing -> "Each fee needs a name."
     QuoteFeeCannotBeNegative name amount ->
       "The fee " <> name <> " cannot be negative, but it is " <> renderMoney amount <> "."
+    QuoteFeeMarketNameMissing feeName ->
+      "The fee " <> feeName <> " is payable to a named market, but no market name was given."
+    QuoteFeeMarketNotOnQuote feeName market ->
+      "The fee " <> feeName <> " is payable to " <> market <> ", but that market has no signed line on this quote."
     QuoteTaxProblem inner -> explainTax inner
 
 explainClaim :: ClaimError -> Text

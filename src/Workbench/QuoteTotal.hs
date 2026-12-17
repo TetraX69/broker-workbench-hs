@@ -25,7 +25,21 @@
 --
 -- A fee is payable to the broker, to a carrier or to an MGA ('FeePayee').
 -- A carrier or MGA policy or inspection fee goes to them. It never counts as
--- the broker's earnings.
+-- the broker's earnings. A carrier fee can name the market it belongs to
+-- ('PayeeCarrierMarket'); it then goes into that market's net payable. A
+-- carrier fee that names nobody ('PayeeCarrier') stays in an unattributed
+-- pool that is still part of the total paid to markets.
+--
+-- Each market's net payable ('CarrierNet') is worked as:
+--
+-- > net premium  = its gross share of premium - the brokerage kept back from it
+-- > net payable  = net premium + carrier fees attributed to it
+--
+-- The brokerage kept back from a market is its own line brokerage on a
+-- Brokerage account, nothing on a Fee account, and on a Capped account its
+-- own brokerage while the total is within the cap. Over the cap, the cap is
+-- shared out in proportion to each market's brokerage, to the cent, with
+-- any odd cent going to the market with the most brokerage.
 --
 -- How the broker is paid ('Remuneration'):
 --
@@ -55,12 +69,14 @@ module Workbench.QuoteTotal
   , quoteFeeAmount
   , quoteFeeTaxable
   , quoteFeePayee
+  , isCarrierPayee
   , mkQuoteFee
   , TaxTreatment (..)
   , QuoteInput (..)
   , mkQuoteInput
     -- * What comes out
   , MarketShare (..)
+  , CarrierNet (..)
   , QuoteSummary (..)
   , buildQuote
   , quoteReconciles
@@ -89,6 +105,9 @@ data QuoteMrc = QuoteMrc
 data FeePayee
   = PayeeBroker
   | PayeeCarrier
+  -- ^ A carrier fee that names no market: the unattributed pool.
+  | PayeeCarrierMarket Text
+  -- ^ A carrier fee that belongs to one named market.
   | PayeeMga
   deriving (Eq, Show)
 
@@ -98,7 +117,17 @@ feePayeeLabel payee =
   case payee of
     PayeeBroker -> "Broker"
     PayeeCarrier -> "Carrier"
+    PayeeCarrierMarket _ -> "Carrier"
     PayeeMga -> "MGA"
+
+-- | Is the fee payable to a carrier, named or not?
+isCarrierPayee :: FeePayee -> Bool
+isCarrierPayee payee =
+  case payee of
+    PayeeCarrier -> True
+    PayeeCarrierMarket _ -> True
+    PayeeBroker -> False
+    PayeeMga -> False
 
 -- | A policy, inspection or broker fee charged to the insured. Built only
 -- with 'mkQuoteFee'.
@@ -127,12 +156,25 @@ quoteFeePayee :: QuoteFee -> FeePayee
 quoteFeePayee = quoteFeeStoredPayee
 
 -- | Build a fee: name, amount, whether it is in the tax base, and who it is
--- payable to. It needs a name and an amount that is not negative.
+-- payable to. It needs a name and an amount that is not negative. A fee
+-- payable to a named market needs that market's name.
 mkQuoteFee :: Text -> Money -> Bool -> FeePayee -> Either QuoteError QuoteFee
 mkQuoteFee name amount taxable payee
   | T.null (T.strip name) = Left QuoteFeeNameMissing
   | amount < zeroMoney = Left (QuoteFeeCannotBeNegative name amount)
-  | otherwise = Right (QuoteFee (T.strip name) (roundToCents amount) taxable payee)
+  | otherwise = do
+      tidyPayee <- tidyFeePayee (T.strip name) payee
+      Right (QuoteFee (T.strip name) (roundToCents amount) taxable tidyPayee)
+
+-- | Strip the market name on an attributed carrier fee and refuse a blank one.
+tidyFeePayee :: Text -> FeePayee -> Either QuoteError FeePayee
+tidyFeePayee feeName payee =
+  case payee of
+    PayeeCarrierMarket market ->
+      if T.null (T.strip market)
+        then Left (QuoteFeeMarketNameMissing feeName)
+        else Right (PayeeCarrierMarket (T.strip market))
+    _ -> Right payee
 
 -- | Whether surplus lines tax applies.
 data TaxTreatment
@@ -164,6 +206,25 @@ data MarketShare = MarketShare
   -- ^ Its share of the gross placed premium.
   , marketShareBrokerage :: Money
   -- ^ Brokerage on that share, before any cap or fee rule.
+  }
+  deriving (Eq, Show)
+
+-- | What one market is paid, after the brokerage kept back from it and with
+-- any carrier fee attributed to it.
+data CarrierNet = CarrierNet
+  { carrierNetMarket :: Text
+  , carrierNetGrossPremium :: Money
+  -- ^ Its share of the gross placed premium.
+  , carrierNetUncappedBrokerage :: Money
+  -- ^ Brokerage on that share before any cap or fee rule.
+  , carrierNetBrokerageKept :: Money
+  -- ^ The brokerage actually kept back from it under the account's rule.
+  , carrierNetPremium :: Money
+  -- ^ Gross premium less the brokerage kept back.
+  , carrierNetAttributedFees :: Money
+  -- ^ Carrier fees that name this market.
+  , carrierNetPayable :: Money
+  -- ^ Net premium plus attributed fees: what this market is paid.
   }
   deriving (Eq, Show)
 
@@ -199,6 +260,10 @@ data QuoteSummary = QuoteSummary
   , quoteNetPayableToMga :: Money
   -- ^ Fees payable to the MGA.
   , quoteMarketShares :: [MarketShare]
+  , quoteCarrierNets :: [CarrierNet]
+  -- ^ What each market is paid.
+  , quoteUnattributedCarrierFees :: Money
+  -- ^ Carrier fees that name no market. Part of the net payable to markets.
   }
   deriving (Eq, Show)
 
@@ -216,13 +281,17 @@ buildQuote input = do
       fees = quoteInputFees input
       totalFees = sumMoney (map quoteFeeAmount fees)
       feesTo payee = sumMoney [quoteFeeAmount fee | fee <- fees, quoteFeePayee fee == payee]
-      remuneration = quoteInputRemuneration input
+      feesToCarriers = sumMoney [quoteFeeAmount fee | fee <- fees, isCarrierPayee (quoteFeePayee fee)]
+      unattributedFees = feesTo PayeeCarrier
+      remuneration = wholeCents (quoteInputRemuneration input)
       brokerEarnings = earnings remuneration brokerage
       feeOnAccount = remunerationFeeCharged remuneration
       brokerFeeInTaxBase = if quoteInputBrokerFeeTaxable input then feeOnAccount else zeroMoney
       taxableFees = addMoney (sumMoney [quoteFeeAmount fee | fee <- fees, quoteFeeTaxable fee]) brokerFeeInTaxBase
       keptFromMarkets = subtractMoney brokerEarnings feeOnAccount
       netPremium = subtractMoney grossPremium keptFromMarkets
+  let marketShares = marketSharesOf placements
+  checkFeeMarkets fees marketShares
   statement <- taxStatementFor (quoteInputTaxTreatment input) grossPremium taxableFees
   let totalTaxes = maybe zeroMoney taxStatementTotal statement
   Right
@@ -233,7 +302,7 @@ buildQuote input = do
       , quoteFees = fees
       , quoteTotalFees = totalFees
       , quoteFeesToBroker = feesTo PayeeBroker
-      , quoteFeesToCarriers = feesTo PayeeCarrier
+      , quoteFeesToCarriers = feesToCarriers
       , quoteFeesToMga = feesTo PayeeMga
       , quoteTaxableFees = taxableFees
       , quoteTaxStatement = statement
@@ -243,10 +312,73 @@ buildQuote input = do
       , quoteBrokerage = brokerage
       , quoteBrokerEarnings = brokerEarnings
       , quoteNetPremiumToMarkets = netPremium
-      , quoteNetPayableToMarkets = addMoney netPremium (feesTo PayeeCarrier)
+      , quoteNetPayableToMarkets = addMoney netPremium feesToCarriers
       , quoteNetPayableToMga = feesTo PayeeMga
-      , quoteMarketShares = marketSharesOf placements
+      , quoteMarketShares = marketShares
+      , quoteCarrierNets = carrierNetsOf remuneration marketShares fees
+      , quoteUnattributedCarrierFees = unattributedFees
       }
+
+-- | A cap or a fee is money, so it is held to the cent. This keeps the
+-- brokerage shared out between markets equal to the broker's earnings.
+wholeCents :: Remuneration -> Remuneration
+wholeCents remuneration =
+  case remuneration of
+    RemunerationBrokerage -> RemunerationBrokerage
+    RemunerationCapped cap -> RemunerationCapped (roundToCents cap)
+    RemunerationFee fee -> RemunerationFee (roundToCents fee)
+
+-- | Every fee that names a market must name one that is on the quote.
+checkFeeMarkets :: [QuoteFee] -> [MarketShare] -> Either QuoteError ()
+checkFeeMarkets fees shares =
+  case [(quoteFeeName fee, market) | fee <- fees, PayeeCarrierMarket market <- [quoteFeePayee fee], market `notElem` map marketShareMarket shares] of
+    [] -> Right ()
+    (feeName, market) : _ -> Left (QuoteFeeMarketNotOnQuote feeName market)
+
+-- | What each market is paid. The brokerage kept back follows the account:
+-- a Brokerage account keeps each market's own brokerage; a Fee account keeps
+-- none; a Capped account keeps each market's own brokerage while the total
+-- is within the cap, and otherwise shares the cap out in proportion to each
+-- market's brokerage (cent-exact, odd cent to the largest).
+carrierNetsOf :: Remuneration -> [MarketShare] -> [QuoteFee] -> [CarrierNet]
+carrierNetsOf remuneration shares fees =
+  [ CarrierNet
+      { carrierNetMarket = marketShareMarket share
+      , carrierNetGrossPremium = marketSharePremium share
+      , carrierNetUncappedBrokerage = marketShareBrokerage share
+      , carrierNetBrokerageKept = kept
+      , carrierNetPremium = netPremium
+      , carrierNetAttributedFees = attributed
+      , carrierNetPayable = addMoney netPremium attributed
+      }
+  | (share, kept) <- zip shares keptAmounts
+  , let netPremium = subtractMoney (marketSharePremium share) kept
+  , let attributed =
+          sumMoney
+            [ quoteFeeAmount fee
+            | fee <- fees
+            , quoteFeePayee fee == PayeeCarrierMarket (marketShareMarket share)
+            ]
+  ]
+  where
+    ownBrokerage :: [Money]
+    ownBrokerage = map marketShareBrokerage shares
+
+    keptAmounts :: [Money]
+    keptAmounts =
+      case remuneration of
+        RemunerationBrokerage -> ownBrokerage
+        RemunerationFee _ -> map (const zeroMoney) shares
+        RemunerationCapped cap ->
+          if sumMoney ownBrokerage <= cap
+            then ownBrokerage
+            else
+              map
+                snd
+                ( splitMoney
+                    cap
+                    [(marketShareMarket share, Percent (moneyAmount (marketShareBrokerage share))) | share <- shares]
+                )
 
 -- | The currency every MRC shares, or the reason there is none.
 singleCurrency :: [QuoteMrc] -> Either QuoteError Currency
@@ -300,6 +432,14 @@ quoteReconciles summary =
       , quoteFeesToBroker summary
       , quoteBrokerEarnings summary
       ]
+    && carrierNetsReconcile summary
+
+-- | The per-market figures add up: what each market is paid, plus the carrier
+-- fees that name nobody, is the net payable to markets, to the cent.
+carrierNetsReconcile :: QuoteSummary -> Bool
+carrierNetsReconcile summary =
+  addMoney (sumMoney (map carrierNetPayable (quoteCarrierNets summary))) (quoteUnattributedCarrierFees summary)
+    == quoteNetPayableToMarkets summary
 
 -- | Why a quote could not be built.
 data QuoteError
@@ -307,5 +447,9 @@ data QuoteError
   | QuoteMixedCurrencies [Currency]
   | QuoteFeeNameMissing
   | QuoteFeeCannotBeNegative Text Money
+  | QuoteFeeMarketNameMissing Text
+  -- ^ A fee payable to a named market, but no market name was given (fee name).
+  | QuoteFeeMarketNotOnQuote Text Text
+  -- ^ Fee name, then the market it names, which has no signed line on the quote.
   | QuoteTaxProblem TaxError
   deriving (Eq, Show)

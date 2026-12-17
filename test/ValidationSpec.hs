@@ -184,6 +184,8 @@ spec = do
               , QuoteProblem (QuoteMixedCurrencies [USD, CAD])
               , QuoteProblem QuoteFeeNameMissing
               , QuoteProblem (QuoteFeeCannotBeNegative "Policy fee" (Money (-1)))
+              , QuoteProblem (QuoteFeeMarketNameMissing "Inspection fee")
+              , QuoteProblem (QuoteFeeMarketNotOnQuote "Inspection fee" "Ghost Re")
               , QuoteProblem (QuoteTaxProblem (TaxableFeesCannotBeNegative (Money (-1))))
               ]
       all (not . T.null) texts `shouldBe` True
