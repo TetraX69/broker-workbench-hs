@@ -25,6 +25,12 @@
 -- reason, so a sublimit above the programme limit cannot exist. The
 -- aggregate used so far lives in a separate 'PolicyPeriodUse' value that is
 -- handed in and handed back, so nothing is changed behind your back.
+--
+-- A policy can also carry an __overall policy aggregate__: the most the
+-- whole policy period can pay across every peril and every occurrence added
+-- together. It is a separate cap from the per-peril annual aggregates and
+-- sits above them. It cannot be smaller than one occurrence's programme
+-- limit, because the policy could then never pay a full-limit loss.
 module Workbench.Peril
   ( -- * Perils
     Peril (..)
@@ -42,12 +48,17 @@ module Workbench.Peril
   , PerilCover
   , perilCoverProgrammeLimit
   , perilCoverSublimits
+  , perilCoverOverallAggregate
   , mkPerilCover
+  , withOverallPolicyAggregate
     -- * A policy period
   , PolicyPeriodUse
   , startPolicyPeriod
   , aggregateUsed
   , aggregateRemaining
+  , overallAggregateUsed
+  , overallAggregateRemaining
+  , erodeOverallAggregate
     -- * What a loss recovers
   , RecoveryLimit (..)
   , Recovery (..)
@@ -130,6 +141,7 @@ mkSublimit peril basis amount
 data PerilCover = PerilCover
   { perilCoverStoredLimit :: Money
   , perilCoverStoredSublimits :: [Sublimit]
+  , perilCoverStoredOverallAggregate :: Maybe Money
   }
   deriving (Eq, Show)
 
@@ -140,6 +152,22 @@ perilCoverProgrammeLimit = perilCoverStoredLimit
 -- | The sublimits, in the order they were given.
 perilCoverSublimits :: PerilCover -> [Sublimit]
 perilCoverSublimits = perilCoverStoredSublimits
+
+-- | The overall policy aggregate, if the policy has one: the most the whole
+-- policy period can pay in total.
+perilCoverOverallAggregate :: PerilCover -> Maybe Money
+perilCoverOverallAggregate = perilCoverStoredOverallAggregate
+
+-- | Put an overall policy aggregate on a cover. It must be above nil and at
+-- least the programme limit (a policy year cannot pay less than one
+-- full-limit occurrence). Without this call the policy has no overall
+-- aggregate.
+withOverallPolicyAggregate :: Money -> PerilCover -> Either PerilError PerilCover
+withOverallPolicyAggregate aggregate cover
+  | aggregate <= zeroMoney = Left (OverallAggregateMustBePositive aggregate)
+  | roundToCents aggregate < perilCoverProgrammeLimit cover =
+      Left (OverallAggregateBelowProgrammeLimit aggregate (perilCoverProgrammeLimit cover))
+  | otherwise = Right cover {perilCoverStoredOverallAggregate = Just (roundToCents aggregate)}
 
 -- | Put sublimits inside a programme limit.
 --
@@ -156,24 +184,40 @@ mkPerilCover limit sublimits
           let keys = [(sublimitPeril s, sublimitBasis s) | s <- sublimits]
            in case [key | (index, key) <- zip [0 :: Int ..] keys, key `elem` take index keys] of
                 ((peril, basis) : _) -> Left (DuplicateSublimit peril basis)
-                [] -> Right (PerilCover (roundToCents limit) sublimits)
+                [] -> Right (PerilCover (roundToCents limit) sublimits Nothing)
 
 -- | What has been recovered against each annual aggregate sublimit so far in
 -- one policy period.
-newtype PolicyPeriodUse = PolicyPeriodUse [(Peril, Money)]
+data PolicyPeriodUse = PolicyPeriodUse [(Peril, Money)] Money
   deriving (Eq, Show)
 
 -- | A new policy period (inception or renewal): every aggregate is full
 -- again, because nothing has been recovered yet.
 startPolicyPeriod :: PolicyPeriodUse
-startPolicyPeriod = PolicyPeriodUse []
+startPolicyPeriod = PolicyPeriodUse [] zeroMoney
 
 -- | Recovered so far against the peril's annual aggregate.
 aggregateUsed :: Peril -> PolicyPeriodUse -> Money
-aggregateUsed peril (PolicyPeriodUse used) =
+aggregateUsed peril (PolicyPeriodUse used _) =
   case [amount | (usedPeril, amount) <- used, usedPeril == peril] of
     (amount : _) -> amount
     [] -> zeroMoney
+
+-- | Recovered so far against the overall policy aggregate.
+overallAggregateUsed :: PolicyPeriodUse -> Money
+overallAggregateUsed (PolicyPeriodUse _ total) = total
+
+-- | What is left of the overall policy aggregate, or 'Nothing' when the
+-- policy has none.
+overallAggregateRemaining :: PerilCover -> PolicyPeriodUse -> Maybe Money
+overallAggregateRemaining cover use =
+  case perilCoverOverallAggregate cover of
+    Nothing -> Nothing
+    Just aggregate -> Just (nonNegative (subtractMoney aggregate (overallAggregateUsed use)))
+
+-- | Erode the overall policy aggregate by what the occurrence paid.
+erodeOverallAggregate :: Money -> PolicyPeriodUse -> PolicyPeriodUse
+erodeOverallAggregate amount (PolicyPeriodUse used total) = PolicyPeriodUse used (addMoney total amount)
 
 -- | What is left of the peril's annual aggregate, or 'Nothing' when the peril
 -- has no annual aggregate sublimit.
@@ -190,6 +234,8 @@ data RecoveryLimit
   | LimitedByProgrammeLimit
   | LimitedByOccurrenceSublimit
   | LimitedByAggregateSublimit
+  | LimitedByOverallPolicyAggregate
+  -- ^ What was left of the overall policy aggregate for the whole period.
   deriving (Eq, Show)
 
 -- | The result of one loss event.
@@ -245,10 +291,10 @@ findSublimit cover peril basis =
 
 -- | Add a recovery to the peril's aggregate used.
 addToAggregate :: Peril -> Money -> PolicyPeriodUse -> PolicyPeriodUse
-addToAggregate peril amount (PolicyPeriodUse used) =
+addToAggregate peril amount (PolicyPeriodUse used total) =
   let others = [entry | entry@(usedPeril, _) <- used, usedPeril /= peril]
-      before = aggregateUsed peril (PolicyPeriodUse used)
-   in PolicyPeriodUse (nub (others ++ [(peril, addMoney before amount)]))
+      before = aggregateUsed peril (PolicyPeriodUse used total)
+   in PolicyPeriodUse (nub (others ++ [(peril, addMoney before amount)])) total
 
 -- | Nil if the amount is below nil.
 nonNegative :: Money -> Money
@@ -261,5 +307,8 @@ data PerilError
   | SublimitAboveProgrammeLimit Peril Money Money
   -- ^ Peril, the sublimit, the programme limit.
   | DuplicateSublimit Peril SublimitBasis
+  | OverallAggregateMustBePositive Money
+  | OverallAggregateBelowProgrammeLimit Money Money
+  -- ^ The overall policy aggregate, then the programme limit it is below.
   | LossCannotBeNegative Money
   deriving (Eq, Show)

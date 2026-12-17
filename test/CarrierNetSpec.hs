@@ -191,6 +191,29 @@ spec = do
       map (isCarrierPayee . quoteFeePayee) [named, pooled] `shouldBe` [True, True]
       map (feePayeeLabel . quoteFeePayee) [named, pooled] `shouldBe` ["Carrier", "Carrier"]
 
+    it "matches the market name without regard to case or end spaces" $ do
+      let lower = feeTo (PayeeCarrierMarket "follow co") "Inspection fee" (usd 2000)
+          shouting = feeTo (PayeeCarrierMarket "  FOLLOW CO ") "Policy fee" (usd 500)
+          both = quoteOf standardMrcs RemunerationBrokerage [lower, shouting]
+      map carrierNetAttributedFees (quoteCarrierNets both) `shouldBe` [usd 0, usd 2500, usd 0]
+      lookup "Follow Co" (netsOf both) `shouldBe` Just (usd 362500)
+      quoteReconciles both `shouldBe` True
+
+    it "keeps the fee's market name as typed, apart from end spaces" $ do
+      quoteFeePayee (feeTo (PayeeCarrierMarket "  follow co ") "Inspection fee" (usd 1)) `shouldBe` PayeeCarrierMarket "follow co"
+
+    it "still refuses a market that is not on the quote, whatever the case" $ do
+      let ghost = feeTo (PayeeCarrierMarket "ghost re") "Inspection fee" (usd 2000)
+      buildQuote (mkQuoteInput standardMrcs [ghost] RemunerationBrokerage NoSurplusLinesTax)
+        `shouldBe` Left (QuoteFeeMarketNotOnQuote "Inspection fee" "ghost re")
+
+    it "counts a fee once when two markets differ only by case" $ do
+      let twins = mrcsOf [("M01", placed 1000000 10 [("Follow Co", 50), ("follow co", 50)])]
+          fee' = feeTo (PayeeCarrierMarket "FOLLOW CO") "Inspection fee" (usd 1000)
+          twinQuote = quoteOf twins RemunerationBrokerage [fee']
+      map carrierNetAttributedFees (quoteCarrierNets twinQuote) `shouldBe` [usd 1000, usd 0]
+      quoteReconciles twinQuote `shouldBe` True
+
     it "strips spaces from the market name" $ do
       let padded = feeTo (PayeeCarrierMarket "  Follow Co ") "Inspection fee" (usd 2000)
       quoteFeePayee padded `shouldBe` PayeeCarrierMarket "Follow Co"

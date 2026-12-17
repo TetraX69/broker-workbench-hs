@@ -224,6 +224,8 @@ data ClaimResult = ClaimResult
   , claimResultNetAfterDeductible :: Money
   , claimResultSublimitCappedReduction :: Money
   -- ^ What the sublimit or programme limit cut off (nil when nothing did).
+  , claimResultOverallAggregateReduction :: Money
+  -- ^ What the overall policy aggregate cut off (nil when it did not bite).
   , claimResultLimitedBy :: RecoveryLimit
   , claimResultTotalInsuredRecovery :: Money
   , claimResultLayers :: [LayerRecovery]
@@ -307,8 +309,12 @@ recoverClaim input =
 --    what is left of its annual aggregate). Aggregates are eroded and carried
 --    from one peril to the next.
 -- 4. The perils' recoveries are added up and capped at the programme limit.
--- 5. That total goes through the tower and the markets exactly as for a
---    single peril.
+-- 5. If the policy has an overall policy aggregate, the total is capped
+--    again at what is left of it for the period. What that cut off is shown
+--    on its own ('claimResultOverallAggregateReduction').
+-- 6. That total goes through the tower and the markets exactly as for a
+--    single peril, and the overall aggregate is eroded by what was paid.
+--    (Per-peril aggregates still erode before the combined caps in 4 and 5.)
 recoverOccurrence :: OccurrenceInput -> Either ClaimError ClaimResult
 recoverOccurrence input = do
   checkPolicyPeriod
@@ -329,7 +335,14 @@ recoverOccurrence input = do
   let netAfterDeductible = subtractMoney grossLoss deductibleBorne
   let perilRecoveries = sumMoney (map perilOutcomeRecovery perilOutcomes)
   let programmeCap = perilCoverProgrammeLimit (occurrenceInputPerilCover input)
-  let insuredRecovery = if perilRecoveries > programmeCap then programmeCap else perilRecoveries
+  let afterProgrammeLimit = if perilRecoveries > programmeCap then programmeCap else perilRecoveries
+  let overallRemaining = overallAggregateRemaining (occurrenceInputPerilCover input) (occurrenceInputPeriodUse input)
+  let overallBit = maybe False (\remaining -> afterProgrammeLimit > remaining) overallRemaining
+  let insuredRecovery = maybe afterProgrammeLimit (min afterProgrammeLimit) overallRemaining
+  let finalUse =
+        case overallRemaining of
+          Nothing -> periodUse
+          Just _ -> erodeOverallAggregate insuredRecovery periodUse
   let sortedTower = sortOn (layerAttachment . towerLayerLayer) (occurrenceInputTower input)
   let layerResults = map (recoverLayer insuredRecovery) sortedTower
   let layerLossTotal = sumMoney (map layerRecoveryAmount layerResults)
@@ -340,23 +353,25 @@ recoverOccurrence input = do
       { claimResultGrossLoss = grossLoss
       , claimResultDeductibleBorne = deductibleBorne
       , claimResultNetAfterDeductible = netAfterDeductible
-      , claimResultSublimitCappedReduction = subtractMoney netAfterDeductible insuredRecovery
-      , claimResultLimitedBy = overallLimit (perilRecoveries > programmeCap) perilOutcomes
+      , claimResultSublimitCappedReduction = subtractMoney netAfterDeductible afterProgrammeLimit
+      , claimResultOverallAggregateReduction = subtractMoney afterProgrammeLimit insuredRecovery
+      , claimResultLimitedBy = overallLimit overallBit (perilRecoveries > programmeCap) perilOutcomes
       , claimResultTotalInsuredRecovery = insuredRecovery
       , claimResultLayers = layerResults
       , claimResultUninsuredExcess = subtractMoney insuredRecovery layerLossTotal
       , claimResultUnplacedRetention = unplacedTotal
       , claimResultTotalMarketRecovery = marketTotal
       , claimResultMarketTotals = marketTotals layerResults
-      , claimResultPeriodUse = periodUse
+      , claimResultPeriodUse = finalUse
       , claimResultPerilBreakdown = perilOutcomes
       , claimResultWarnings = concatMap layerWarning sortedTower
       }
 
 -- | What limited the occurrence overall: the programme limit if it cut the
 -- combined recovery, otherwise the first peril that was cut by its sublimit.
-overallLimit :: Bool -> [PerilOutcome] -> RecoveryLimit
-overallLimit programmeLimitBit perilOutcomes
+overallLimit :: Bool -> Bool -> [PerilOutcome] -> RecoveryLimit
+overallLimit overallAggregateBit programmeLimitBit perilOutcomes
+  | overallAggregateBit = LimitedByOverallPolicyAggregate
   | programmeLimitBit = LimitedByProgrammeLimit
   | otherwise =
       case [limit | limit <- map perilOutcomeLimitedBy perilOutcomes, limit /= NotLimited] of
@@ -567,8 +582,8 @@ marketTotals layerResults = foldl addMarket [] allMarkets
 -- Checks
 
 -- | The claim accounting invariant: every dollar of the gross loss is the
--- insured's deductible, a sublimit cut, uninsured excess or a market
--- recovery, unplaced retention or market recovery, and each layer's market
+-- insured's deductible, a sublimit or programme-limit cut, an overall
+-- aggregate cut, uninsured excess, unplaced retention or a market recovery, and each layer's market
 -- recoveries plus its unplaced part add up to the layer's loss.
 claimReconciles :: ClaimResult -> Bool
 claimReconciles result = wholeLossAccountedFor && everyLayerSplitsExactly
@@ -578,6 +593,7 @@ claimReconciles result = wholeLossAccountedFor && everyLayerSplitsExactly
       sumMoney
         [ claimResultDeductibleBorne result
         , claimResultSublimitCappedReduction result
+        , claimResultOverallAggregateReduction result
         , claimResultUninsuredExcess result
         , claimResultUnplacedRetention result
         , claimResultTotalMarketRecovery result

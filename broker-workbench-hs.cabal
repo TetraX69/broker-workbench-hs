@@ -158,6 +158,7 @@ test-suite broker-workbench-hs-test
         ChangeAfterFinalSpec
         RenewalSpec
         CarrierNetSpec
+        PolicyAggregateSpec
         InForceSpec
         CurrencySpec
         IdentifiersSpec

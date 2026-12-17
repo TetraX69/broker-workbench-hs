@@ -354,6 +354,12 @@ explainPeril err =
       "The " <> perilLabel peril <> " sublimit of " <> renderMoney amount <> " is above the programme limit of "
         <> renderMoney limit
         <> ". A sublimit is a cap inside the limit, never extra limit on top of it."
+    OverallAggregateMustBePositive amount ->
+      "The overall policy aggregate must be more than nil, but it is " <> renderMoney amount <> ". Leave it out if the policy has none."
+    OverallAggregateBelowProgrammeLimit amount limit ->
+      "The overall policy aggregate of " <> renderMoney amount <> " is below the programme limit of "
+        <> renderMoney limit
+        <> ". A policy year cannot pay less in total than one full-limit occurrence."
     DuplicateSublimit peril basis ->
       "There are two " <> perilLabel peril <> " sublimits " <> sublimitBasisLabel basis <> ". Keep one."
     LossCannotBeNegative amount ->

@@ -139,6 +139,8 @@ spec = do
               [ PerilProblem (SublimitMustBePositive PerilFlood (Money 0))
               , PerilProblem (ProgrammeLimitMustBePositive (Money 0))
               , PerilProblem (SublimitAboveProgrammeLimit PerilFlood (Money 60) (Money 50))
+              , PerilProblem (OverallAggregateMustBePositive (Money 0))
+              , PerilProblem (OverallAggregateBelowProgrammeLimit (Money 40) (Money 50))
               , PerilProblem (DuplicateSublimit PerilFlood SublimitAnnualAggregate)
               , PerilProblem (LossCannotBeNegative (Money (-1)))
               , DeductibleProblem (FlatDeductibleCannotBeNegative (Money (-1)))

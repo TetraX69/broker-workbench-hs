@@ -26,7 +26,8 @@
 -- A fee is payable to the broker, to a carrier or to an MGA ('FeePayee').
 -- A carrier or MGA policy or inspection fee goes to them. It never counts as
 -- the broker's earnings. A carrier fee can name the market it belongs to
--- ('PayeeCarrierMarket'); it then goes into that market's net payable. A
+-- ('PayeeCarrierMarket', matched without regard to case); it then goes into
+-- that market's net payable. A
 -- carrier fee that names nobody ('PayeeCarrier') stays in an unattributed
 -- pool that is still part of the total paid to markets.
 --
@@ -328,10 +329,27 @@ wholeCents remuneration =
     RemunerationCapped cap -> RemunerationCapped (roundToCents cap)
     RemunerationFee fee -> RemunerationFee (roundToCents fee)
 
+-- | Market names are matched without regard to case, so "Follow Co" and
+-- "follow co" are the same market. Spaces at the ends are already stripped.
+sameMarketName :: Text -> Text -> Bool
+sameMarketName first second = T.toCaseFold first == T.toCaseFold second
+
+-- | The market on the quote that a carrier fee belongs to, if any. If two
+-- markets differ only by case, the fee goes to the first, so it is never
+-- counted twice.
+marketOfFee :: [MarketShare] -> QuoteFee -> Maybe Text
+marketOfFee shares fee =
+  case quoteFeePayee fee of
+    PayeeCarrierMarket named ->
+      case [marketShareMarket share | share <- shares, sameMarketName (marketShareMarket share) named] of
+        (found : _) -> Just found
+        [] -> Nothing
+    _ -> Nothing
+
 -- | Every fee that names a market must name one that is on the quote.
 checkFeeMarkets :: [QuoteFee] -> [MarketShare] -> Either QuoteError ()
 checkFeeMarkets fees shares =
-  case [(quoteFeeName fee, market) | fee <- fees, PayeeCarrierMarket market <- [quoteFeePayee fee], market `notElem` map marketShareMarket shares] of
+  case [(quoteFeeName fee, market) | fee <- fees, PayeeCarrierMarket market <- [quoteFeePayee fee], marketOfFee shares fee == Nothing] of
     [] -> Right ()
     (feeName, market) : _ -> Left (QuoteFeeMarketNotOnQuote feeName market)
 
@@ -357,7 +375,7 @@ carrierNetsOf remuneration shares fees =
           sumMoney
             [ quoteFeeAmount fee
             | fee <- fees
-            , quoteFeePayee fee == PayeeCarrierMarket (marketShareMarket share)
+            , marketOfFee shares fee == Just (marketShareMarket share)
             ]
   ]
   where
