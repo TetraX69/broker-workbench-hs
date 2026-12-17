@@ -20,6 +20,7 @@ module Workbench
   , module Workbench.Deductible
   , module Workbench.Tax
   , module Workbench.QuoteTotal
+  , module Workbench.QuoteTotal.InForce
   , module Workbench.ClaimRecovery
   , module Workbench.Signing
   , module Workbench.Sov.Fields
@@ -49,6 +50,7 @@ import Workbench.Peril
 import Workbench.Deductible
 import Workbench.Tax
 import Workbench.QuoteTotal
+import Workbench.QuoteTotal.InForce
 import Workbench.ClaimRecovery
 import Workbench.Signing
 import Workbench.Sov.Types

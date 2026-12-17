@@ -40,6 +40,7 @@ import Workbench.Peril
 import Workbench.Permissions
 import Workbench.PostBind
 import Workbench.QuoteTotal
+import Workbench.QuoteTotal.InForce
 import Workbench.ClaimRecovery
 import Workbench.Pricing
 import Workbench.Pricing.Renewal
@@ -72,6 +73,7 @@ data ValidationError
   | DeductibleProblem DeductibleError
   | TaxProblem TaxError
   | QuoteProblem QuoteError
+  | QuoteInForceProblem QuoteInForceError
   | ClaimProblem ClaimError
   | RenewalProblem RenewalError
   | InvoiceProblem InvoiceError
@@ -147,6 +149,7 @@ explain problem =
     PerilProblem err -> explainPeril err
     DeductibleProblem err -> explainDeductible err
     TaxProblem err -> explainTax err
+    QuoteInForceProblem err -> explainQuoteInForce err
     QuoteProblem err -> explainQuote err
     ClaimProblem err -> explainClaim err
 
@@ -461,6 +464,15 @@ explainTax err =
       "There is no " <> stateCodeText state <> " surplus lines tax schedule in force on " <> T.pack (show day) <> ". Add a schedule that covers that date before pricing this placement."
     TaxableFeesCannotBeNegative amount ->
       "Taxable fees cannot be negative, but they are " <> renderMoney amount <> "."
+
+explainQuoteInForce :: QuoteInForceError -> Text
+explainQuoteInForce err =
+  case err of
+    InForceLayerRefused mrc inner ->
+      "The layer in force on " <> mrcIdText mrc <> " is not a valid layer. " <> explainLayer inner
+    NoLinesInForce mrc ->
+      mrcIdText mrc <> " has no bound line in force (it may be cancelled), so there is nothing to quote."
+    InForceQuoteRefused inner -> explainQuote inner
 
 explainQuote :: QuoteError -> Text
 explainQuote err =

@@ -76,6 +76,7 @@ library
         Workbench.Deductible
         Workbench.Tax
         Workbench.QuoteTotal
+        Workbench.QuoteTotal.InForce
         Workbench.ClaimRecovery
         Workbench.Sov.Fields
         Workbench.Sov.Types
@@ -160,6 +161,7 @@ test-suite broker-workbench-hs-test
         QuoteRolSpec
         ApiLinesSpec
         InsurerReplySpec
+        QuoteInForceSpec
         QuoteTotalSpec
         ClaimRecoverySpec
         MultiPerilSpec

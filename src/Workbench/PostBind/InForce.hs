@@ -159,6 +159,8 @@ data MrcInForce = MrcInForce
   , inForceExpiry :: Maybe Day
   -- ^ Set only if an Agreed extension moved it.
   , inForceCancelledFrom :: Maybe Day
+  , inForcePremiumAtHundredAsBound :: Money
+  -- ^ The MRC's 100% premium as bound, the figure of record.
   , inForcePremiumAsBound :: Money
   , inForceEndorsementPremium :: Money
   -- ^ Additional less return, of the Agreed endorsements.
@@ -231,6 +233,7 @@ mrcInForce bound changes = finish (foldl applyOne start (agreedOnMrc (boundMrcId
         , inForceAttachment = boundMrcAttachment bound
         , inForceExpiry = Nothing
         , inForceCancelledFrom = Nothing
+        , inForcePremiumAtHundredAsBound = boundMrcPremiumAtHundred bound
         , inForcePremiumAsBound = boundMrcPremiumPlaced bound
         , inForceEndorsementPremium = zeroMoney
         , inForcePremium = boundMrcPremiumPlaced bound
