@@ -43,8 +43,8 @@ placed premium brokerage shares =
 
 standardMrcs :: Currency -> [QuoteMrc]
 standardMrcs currency =
-  [ QuoteMrc (MrcId "SC-000036-P01-M01") currency (placed 1000000 10 [("Lead Syndicate", 60), ("Follow Co", 40)])
-  , QuoteMrc (MrcId "SC-000036-P01-M02") currency (placed 500000 20 [("Solo Insurer", 100)])
+  [ mkQuoteMrc (MrcId "SC-000036-P01-M01") currency (placed 1000000 10 [("Lead Syndicate", 60), ("Follow Co", 40)])
+  , mkQuoteMrc (MrcId "SC-000036-P01-M02") currency (placed 500000 20 [("Solo Insurer", 100)])
   ]
 
 mixedFees :: [QuoteFee]

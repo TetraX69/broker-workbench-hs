@@ -35,7 +35,7 @@ placed premium brokerage shares =
    in placeMrc terms (map line shares)
 
 mrc :: Text -> Currency -> MrcPlacement -> QuoteMrc
-mrc name currency placement = QuoteMrc (MrcId name) currency placement
+mrc name currency placement = mkQuoteMrc (MrcId name) currency placement
 
 mrcs :: [QuoteMrc]
 mrcs =

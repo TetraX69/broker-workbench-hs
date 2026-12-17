@@ -295,11 +295,56 @@ premiumSection :: QuoteSummary -> Currency -> InvoiceSection
 premiumSection summary currency =
   InvoiceSection
     "Premium by MRC"
-    [ BlockTable
+    [ if any hasLayerFigures figures then withLimits else premiumOnly
+    ]
+  where
+    figures :: [MrcLayerFigures]
+    figures = quoteMrcLayerFigures summary
+
+    hasLayerFigures :: MrcLayerFigures -> Bool
+    hasLayerFigures figure = mrcFiguresEffectiveLimit figure /= Nothing
+
+    totalRow :: Int -> [InvoiceCell]
+    totalRow blanks =
+      [textCell "Gross placed premium"] ++ replicate blanks (textCell "") ++ [numberCell (formatMoney currency (quoteGrossPlacedPremium summary))]
+
+    -- No MRC has a layer: the plain two-column table.
+    premiumOnly :: InvoiceBlock
+    premiumOnly =
+      BlockTable
         [textCell "MRC", numberCell "Premium placed"]
         [[textCell (mrcIdText mrcId), numberCell (formatMoney currency premium)] | (mrcId, premium) <- quoteMrcPremiums summary]
-        (Just [textCell "Gross placed premium", numberCell (formatMoney currency (quoteGrossPlacedPremium summary))])
-    ]
+        (Just (totalRow 0))
+
+    -- At least one MRC has a layer: show the limit it participates in and
+    -- the rate on line. An MRC with no layer shows a dash.
+    withLimits :: InvoiceBlock
+    withLimits =
+      BlockTable
+        [textCell "MRC", numberCell "Effective limit", numberCell "Rate on line", numberCell "Premium placed"]
+        [ [ textCell (mrcIdText mrcId)
+          , numberCell (maybe dash (formatMoney currency) (limitOf mrcId))
+          , numberCell (maybe dash formatRateOnLine (rolOf mrcId))
+          , numberCell (formatMoney currency premium)
+          ]
+        | (mrcId, premium) <- quoteMrcPremiums summary
+        ]
+        (Just (totalRow 2))
+
+    dash :: Text
+    dash = "-"
+
+    limitOf :: MrcId -> Maybe Money
+    limitOf mrcId = lookupFigure mrcId mrcFiguresEffectiveLimit
+
+    rolOf :: MrcId -> Maybe Percent
+    rolOf mrcId = lookupFigure mrcId mrcFiguresRateOnLine
+
+    lookupFigure :: MrcId -> (MrcLayerFigures -> Maybe a) -> Maybe a
+    lookupFigure mrcId pick =
+      case [pick figure | figure <- figures, mrcFiguresMrc figure == mrcId] of
+        (found : _) -> found
+        [] -> Nothing
 
 feesSection :: QuoteSummary -> Currency -> InvoiceSection
 feesSection summary currency =
@@ -541,6 +586,11 @@ currencySymbol currency =
 -- | An amount in the currency with thousand separators and two decimals,
 -- for example @$1,500,000.00@. The amount is rounded to the cent first
 -- (halves away from zero) and a negative amount shows a leading minus.
+-- | A rate on line to exactly four places, as 2.0000%. A whole percentage
+-- would read as 2%, which hides the precision the rate was worked to.
+formatRateOnLine :: Percent -> Text
+formatRateOnLine (Percent points) = T.pack (formatScientific Fixed (Just 4) points) <> "%"
+
 formatMoney :: Currency -> Money -> Text
 formatMoney currency amount =
   let Money rounded = roundToCents amount

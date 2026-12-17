@@ -63,6 +63,9 @@
 module Workbench.QuoteTotal
   ( -- * What goes in
     QuoteMrc (..)
+  , mkQuoteMrc
+  , withMrcLayer
+  , MrcLayerFigures (..)
   , FeePayee (..)
   , feePayeeLabel
   , QuoteFee
@@ -91,6 +94,7 @@ import qualified Data.Text as T
 import Data.Time (Day)
 import Workbench.Currency
 import Workbench.Identifiers
+import Workbench.Layer
 import Workbench.Money
 import Workbench.Pricing
 import Workbench.Tax
@@ -100,8 +104,45 @@ data QuoteMrc = QuoteMrc
   { quoteMrcId :: MrcId
   , quoteMrcCurrency :: Currency
   , quoteMrcPlacement :: MrcPlacement
+  , quoteMrcLayer :: Maybe Layer
+  -- ^ The layer the MRC covers, when the quote should show its effective
+  -- limit and rate on line. 'Nothing' leaves those figures out.
   }
   deriving (Eq, Show)
+
+-- | An MRC with no layer attached: the quote shows its premium only.
+mkQuoteMrc :: MrcId -> Currency -> MrcPlacement -> QuoteMrc
+mkQuoteMrc mrcId currency placement = QuoteMrc mrcId currency placement Nothing
+
+-- | Attach the layer an MRC covers, so the quote shows the limit the MRC
+-- really participates in and its rate on line.
+withMrcLayer :: Layer -> QuoteMrc -> QuoteMrc
+withMrcLayer layer mrc = mrc {quoteMrcLayer = Just layer}
+
+-- | The limit an MRC participates in and its rate on line.
+--
+-- Rate on line is the MRC's 100% premium over the effective limit, to four
+-- places. A 20% Quota Share across 50,000,000 with a premium of 200,000 is
+-- 200,000 over 10,000,000: 2.0000%, not 0.4000%.
+data MrcLayerFigures = MrcLayerFigures
+  { mrcFiguresMrc :: MrcId
+  , mrcFiguresEffectiveLimit :: Maybe Money
+  -- ^ 'Nothing' when no layer was given for the MRC.
+  , mrcFiguresRateOnLine :: Maybe Percent
+  -- ^ 'Nothing' when no layer was given or the effective limit is nil.
+  }
+  deriving (Eq, Show)
+
+-- | Work out the limit and rate on line for one MRC.
+mrcLayerFigures :: QuoteMrc -> MrcLayerFigures
+mrcLayerFigures mrc =
+  case quoteMrcLayer mrc of
+    Nothing -> MrcLayerFigures (quoteMrcId mrc) Nothing Nothing
+    Just layer ->
+      MrcLayerFigures
+        (quoteMrcId mrc)
+        (Just (effectiveLayerLimit layer))
+        (layerRateOnLine (mrcPlacementPremiumAtHundred (quoteMrcPlacement mrc)) layer)
 
 -- | Who a fee is payable to.
 data FeePayee
@@ -236,6 +277,8 @@ data QuoteSummary = QuoteSummary
   { quoteCurrency :: Currency
   , quoteMrcPremiums :: [(MrcId, Money)]
   -- ^ Premium placed on each MRC.
+  , quoteMrcLayerFigures :: [MrcLayerFigures]
+  -- ^ Effective limit and rate on line for each MRC, in the same order.
   , quoteGrossPlacedPremium :: Money
   , quoteFees :: [QuoteFee]
   , quoteTotalFees :: Money
@@ -301,6 +344,7 @@ buildQuote input = do
     QuoteSummary
       { quoteCurrency = currency
       , quoteMrcPremiums = [(quoteMrcId mrc, mrcPlacementPremiumPlaced (quoteMrcPlacement mrc)) | mrc <- quoteInputMrcs input]
+      , quoteMrcLayerFigures = map mrcLayerFigures (quoteInputMrcs input)
       , quoteGrossPlacedPremium = grossPremium
       , quoteFees = fees
       , quoteTotalFees = totalFees

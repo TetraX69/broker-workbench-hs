@@ -35,7 +35,7 @@ placed premium brokerage shares =
    in placeMrc terms (map line shares)
 
 mrcsOf :: [(Text, MrcPlacement)] -> [QuoteMrc]
-mrcsOf named = [QuoteMrc (MrcId name) USD placement | (name, placement) <- named]
+mrcsOf named = [mkQuoteMrc (MrcId name) USD placement | (name, placement) <- named]
 
 standardMrcs :: [QuoteMrc]
 standardMrcs =
