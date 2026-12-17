@@ -503,6 +503,10 @@ data LineChange
   | ReplaceLine Int Line
   -- ^ The line at this position leaves (it becomes Replaced) and the new
   -- carrier's line is added.
+  | InsurerReply Int ApiInsurerReply
+  -- ^ The insurer's new reply on an API line (spec 5.14.3 point 4).
+  | InsurerDecline Int (Maybe Text)
+  -- ^ The insurer declines an API line, with its reason if it gave one.
   deriving (Eq, Show)
 
 -- | What the warning dialog tells the user before the save.
@@ -538,6 +542,9 @@ data ChangeEntry
   | LineReplaced Int Int Day
   -- ^ The position of the line that left, the position of the new line, and
   -- the date the line was replaced.
+  | LineReplyApplied Int [ReplyEffect]
+  -- ^ An insurer's reply: the position, and what it did to a signed share.
+  | LineDeclinedByInsurer Int
   deriving (Eq, Show)
 
 -- | The log row for one edit session: the `line_change_after_final` record.
@@ -710,6 +717,14 @@ applyChanges today mrcId (change : rest) marketLines entries =
     AddLine newLine -> do
       let newPosition = length marketLines
       applyChanges today mrcId rest (marketLines ++ [newLine]) (LineAdded newPosition : entries)
+    InsurerReply position reply -> do
+      line <- lineAt mrcId position marketLines
+      result <- refuseWith position (applyApiInsurerReply reply line)
+      applyChanges today mrcId rest (replaceAt position (replyResultLine result) marketLines) (LineReplyApplied position (replyResultEffects result) : entries)
+    InsurerDecline position reason -> do
+      line <- lineAt mrcId position marketLines
+      declined <- refuseWith position (recordApiDecline reason line)
+      applyChanges today mrcId rest (replaceAt position declined marketLines) (LineDeclinedByInsurer position : entries)
     ReplaceLine position newLine -> do
       oldLine <- lineAt mrcId position marketLines
       if isActiveLine oldLine

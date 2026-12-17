@@ -34,6 +34,7 @@ import qualified SlicePricingSpec
 import qualified SliceEndorsementSpec
 import qualified QuoteRolSpec
 import qualified ApiLinesSpec
+import qualified InsurerReplySpec
 import qualified ValidationSpec
 
 main :: IO ()
@@ -64,6 +65,7 @@ main = do
     SliceEndorsementSpec.spec
     QuoteRolSpec.spec
     ApiLinesSpec.spec
+    InsurerReplySpec.spec
     QuoteTotalSpec.spec
     ClaimRecoverySpec.spec
     MultiPerilSpec.spec

@@ -187,6 +187,19 @@ explainLine err =
       "This API line is an indication. To take it back to firm, confirm that the insurer's agreement was received and add a note saying so."
     FirmConfirmationNeedsNote -> "Add a note saying how the insurer's agreement was received before taking this line back to firm."
     LineIsAlreadyFirm -> "This line is already firm."
+    NotAnApiLine -> "This line was typed in, not quoted by an insurer's API, so an insurer's reply or electronic decline does not apply to it. Change it by hand, or mark it not taken up."
+    CannotDecline status -> "This line is " <> lineStatusWord status <> ", so an insurer's decline cannot be recorded against it."
+
+-- | A line's status as a word in a sentence.
+lineStatusWord :: LineStatus -> Text
+lineStatusWord status =
+  case status of
+    StatusWritten -> "written"
+    StatusSigned -> "signed"
+    StatusBound -> "bound"
+    StatusNotTakenUp -> "not taken up"
+    StatusDeclined -> "already declined"
+    StatusReplaced -> "replaced"
 
 -- | The name of a locked term, in the words a broker uses.
 lockedTermName :: LockedTerm -> Text

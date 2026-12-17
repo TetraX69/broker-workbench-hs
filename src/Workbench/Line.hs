@@ -21,7 +21,8 @@
 -- role, brokerage, premium, valid-until date) are the insurer's, so they are
 -- locked. The broker can still change its status (firm, indication, NTU) and
 -- sign it up to the written share. A change to the terms comes only from the
--- insurer, as a new reply.
+-- insurer, as a new reply ('applyApiInsurerReply'), or a decline
+-- ('recordApiDecline').
 module Workbench.Line
   ( -- * Lines
     LineRole (..)
@@ -29,6 +30,9 @@ module Workbench.Line
   , LineStatus (..)
   , LineChannel (..)
   , LockedTerm (..)
+  , ApiInsurerReply (..)
+  , ReplyEffect (..)
+  , ReplyResult (..)
   , Line
   , LineError (..)
   , NoSignReason (..)
@@ -37,6 +41,7 @@ module Workbench.Line
   , mkApiLine
   , lineChannel
   , lineFirmConfirmation
+  , lineDeclineReason
   , lineMarket
   , lineRole
   , lineWritten
@@ -53,8 +58,12 @@ module Workbench.Line
   , clearSigned
   , markNotTakenUp
   , markReplaced
+  , markBound
   , setFirmness
   , confirmFirm
+  , applyApiInsurerReply
+  , replyNeedsSigningRecheck
+  , recordApiDecline
   , refuseApiTermChange
   , setValidUntil
   , noSignReason
@@ -106,6 +115,32 @@ data LockedTerm
   | LockedValidUntil
   deriving (Eq, Show)
 
+-- | What an insurer's new reply says about a line it quoted by API. The reply
+-- replaces the terms it names (spec 5.14.3 point 4).
+data ApiInsurerReply = ApiInsurerReply
+  { apiReplyWritten :: Percent
+  , apiReplyFirmness :: Firmness
+  , apiReplyValidUntil :: Day
+  }
+  deriving (Eq, Show)
+
+-- | What a reply did to a share the broker had already signed.
+data ReplyEffect
+  = SignedShareCleared Percent
+  -- ^ The reply made the line an indication, which cannot stand signed. The
+  -- share that was signed is shown.
+  | SignedShareCapped Percent Percent
+  -- ^ The reply wrote less than was signed: the old signed share, then the
+  -- new one, which is the new written share.
+  deriving (Eq, Show)
+
+-- | The line after a reply, and what happened to its signed share.
+data ReplyResult = ReplyResult
+  { replyResultLine :: Line
+  , replyResultEffects :: [ReplyEffect]
+  }
+  deriving (Eq, Show)
+
 -- | One market line. Fields are private; see the module header.
 data Line = Line
   { lineStoredMarket :: Text
@@ -119,6 +154,8 @@ data Line = Line
   , lineStoredChannel :: LineChannel
   , lineStoredFirmConfirmation :: Maybe Text
   -- ^ The note recorded when an indication went back to firm.
+  , lineStoredDeclineReason :: Maybe Text
+  -- ^ The reason the insurer gave when it declined.
   }
   deriving (Eq, Show)
 
@@ -140,6 +177,10 @@ data LineError
   -- ^ An API indication goes back to firm only with a confirmation note.
   | FirmConfirmationNeedsNote
   | LineIsAlreadyFirm
+  | NotAnApiLine
+  -- ^ Only an API line takes an insurer's reply or an electronic decline.
+  | CannotDecline LineStatus
+  -- ^ The line is already Bound, Replaced or Declined.
   deriving (Eq, Show)
 
 -- | Why a line cannot be signed.
@@ -168,6 +209,7 @@ mkLine market role written
           , lineStoredStatus = StatusWritten
           , lineStoredChannel = ChannelTyped
           , lineStoredFirmConfirmation = Nothing
+          , lineStoredDeclineReason = Nothing
           }
 
 -- | A line as the insurer's API returned it: firm by default, with the
@@ -185,6 +227,10 @@ lineChannel = lineStoredChannel
 -- | The note recorded when the line went from indication back to firm.
 lineFirmConfirmation :: Line -> Maybe Text
 lineFirmConfirmation = lineStoredFirmConfirmation
+
+-- | The reason the insurer gave for declining, if it gave one.
+lineDeclineReason :: Line -> Maybe Text
+lineDeclineReason = lineStoredDeclineReason
 
 -- | The insurer, by name.
 lineMarket :: Line -> Text
@@ -306,6 +352,15 @@ markReplaced line =
     , lineStoredStatus = StatusReplaced
     }
 
+-- | The line's MRC has a Bound confirmation: a signed line becomes Bound.
+-- Only a signed line can be bound; a change to it after that goes through
+-- the endorsement process.
+markBound :: Line -> Either LineError Line
+markBound line =
+  if lineStatus line == StatusSigned
+    then Right line {lineStoredStatus = StatusBound}
+    else Left (LineIsNotActive (lineStatus line))
+
 -- | Mark a quote firm or an indication. A line that already has a signed
 -- share cannot become an indication. An API line that is an indication goes
 -- back to firm only through 'confirmFirm', which needs a note; a typed line
@@ -326,6 +381,91 @@ confirmFirm note line
   | lineFirmness line == FirmLine = Left LineIsAlreadyFirm
   | otherwise =
       Right line {lineStoredFirmness = FirmLine, lineStoredFirmConfirmation = Just (T.strip note)}
+
+-- | An insurer's new reply on an API line (spec 5.14.3 point 4, 5.14.7).
+-- It replaces the written share, firm or indication, and the valid-until
+-- date. The broker's signed share is protected so a line is never left
+-- signed above what the insurer now writes, or signed while an indication:
+--
+-- * an indication has its signed share cleared;
+-- * a written share below the signed share caps the signed share at the new
+--   written share.
+--
+-- Either way the effect is returned, and the MRC must be checked against
+-- its order again ('replyNeedsSigningRecheck'). A reply that makes the line
+-- firm is the insurer's own word, so any earlier broker confirmation note is
+-- dropped. Refused on a typed line, on a line that is not active (Bound, NTU,
+-- Declined or Replaced), and for a written share outside 0 to 100.
+applyApiInsurerReply :: ApiInsurerReply -> Line -> Either LineError ReplyResult
+applyApiInsurerReply reply line = do
+  requireApiLine line
+  requireActive line
+  let written = apiReplyWritten reply
+      oldSigned = lineSigned line
+  if percentPoints written <= 0
+    then Left (WrittenMustBeMoreThanZero written)
+    else
+      if percentPoints written > 100
+        then Left (ShareOutOfRange (PercentOutOfRange (percentPoints written)))
+        else Right ()
+  let (newSigned, effects)
+        | apiReplyFirmness reply == IndicationOnly && percentPoints oldSigned > 0 = (Percent 0, [SignedShareCleared oldSigned])
+        | oldSigned > written = (written, [SignedShareCapped oldSigned written])
+        | otherwise = (oldSigned, [])
+      stillSigned = percentPoints newSigned > 0
+  Right
+    ReplyResult
+      { replyResultLine =
+          line
+            { lineStoredWritten = written
+            , lineStoredSigned = newSigned
+            , lineStoredSignedByHand = lineStoredSignedByHand line && stillSigned
+            , lineStoredFirmness = apiReplyFirmness reply
+            , lineStoredValidUntil = Just (apiReplyValidUntil reply)
+            , lineStoredStatus = if stillSigned then StatusSigned else StatusWritten
+            , lineStoredFirmConfirmation = Nothing
+            }
+      , replyResultEffects = effects
+      }
+
+-- | Does the reply leave the MRC to be checked against its order again? Yes
+-- when it changed a signed share.
+replyNeedsSigningRecheck :: ReplyResult -> Bool
+replyNeedsSigningRecheck result = not (null (replyResultEffects result))
+
+-- | An insurer declines by API. The line becomes Declined with the reason the
+-- insurer gave (spaces trimmed; a blank reason is no reason), its signed share
+-- is cleared, and it stops counting as capacity at once. Refused on a typed
+-- line (the broker marks that one NTU) and on a line that is already Bound,
+-- Replaced or Declined.
+recordApiDecline :: Maybe Text -> Line -> Either LineError Line
+recordApiDecline reason line = do
+  requireApiLine line
+  case lineStatus line of
+    StatusBound -> Left (CannotDecline StatusBound)
+    StatusReplaced -> Left (CannotDecline StatusReplaced)
+    StatusDeclined -> Left (CannotDecline StatusDeclined)
+    _ -> Right ()
+  Right
+    line
+      { lineStoredSigned = Percent 0
+      , lineStoredSignedByHand = False
+      , lineStoredStatus = StatusDeclined
+      , lineStoredDeclineReason = cleanReason reason
+      }
+  where
+    cleanReason :: Maybe Text -> Maybe Text
+    cleanReason given =
+      case fmap T.strip given of
+        Just text | not (T.null text) -> Just text
+        _ -> Nothing
+
+-- | Refuse anything that is not an API line.
+requireApiLine :: Line -> Either LineError ()
+requireApiLine line =
+  case lineChannel line of
+    ChannelApi -> Right ()
+    ChannelTyped -> Left NotAnApiLine
 
 -- | Refuse a change to a commercial term when the line came by API. A typed
 -- line passes. Used by the line functions that change a term, and by whatever

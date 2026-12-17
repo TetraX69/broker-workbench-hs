@@ -159,6 +159,7 @@ test-suite broker-workbench-hs-test
         SliceEndorsementSpec
         QuoteRolSpec
         ApiLinesSpec
+        InsurerReplySpec
         QuoteTotalSpec
         ClaimRecoverySpec
         MultiPerilSpec
