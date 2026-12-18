@@ -1,0 +1,16 @@
+dist-newstyle
+.git
+.github
+.ghc.environment.*
+cabal.project.local
+cabal.project.local~
+.stack-work
+*.hi
+*.o
+*.dyn_hi
+*.dyn_o
+.env
+.env.*
+Dockerfile
+.dockerignore
+*.log
